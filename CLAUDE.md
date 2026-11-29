@@ -77,6 +77,7 @@ pnpm db:migrate          # wymaga DATABASE_URL
 - `Temporal` tylko po stronie serwera (`@planer/core/reminders`) — nie importuj go do kodu klienta, przeglądarki go jeszcze nie mają.
 - Moduły `@planer/core/fx`, `/push`, `/reminders-db` używają bazy — tylko serwer (API, sync, worker).
 - W obrazach sync i worker `CMD` to Node wprost, nie `pnpm`: pnpm nie przekazuje SIGTERM, więc `server.destroy()` nie zapisałby dokumentów. `init: true` tego nie naprawia.
+- Hocuspocus nie łapie błędów z `onUpgrade` i `onRequest`: wyjątek inny niż `throw null` to nieobsłużona obietnica i koniec procesu sync. Odmowa przy upgrade idzie przez `guardUpgrade` (`apps/sync/src/upgrade.ts`): sama odpowiada na sockecie, potem `throw null`.
 - Push tylko na hosty z `isPushEndpoint`, sync tylko z `Origin` aplikacji (`isAppOrigin`, `APP_ORIGIN`) — to ochrona przed SSRF i obcymi stronami, nie poluzowuj.
 - Zdjęcia profili tylko na serwerze (`UPLOAD_DIR/profiles/<imię>.jpg`, `/api/profile-photo/<imię>`), nigdy w repo — jest publiczne. E-maile profili też tylko w `.env`.
 - Wyniki Google Routes są zapisywane w `route_cache` i pokazywane z liniami i przesiadkami, wbrew warunkom Google (dopuszczają tylko cache współrzędnych). To świadoma decyzja właściciela; ryzyko to blokada klucza. Przy wynikach zostaje tekst `Google Maps` (`text-attrib`).
