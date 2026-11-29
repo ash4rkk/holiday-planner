@@ -16,6 +16,29 @@ type Rest = {
 const TIMING = { duration: 0.45, bounce: 0 }
 /** Szerokość zaokrąglonego końca wysepki (połowa jej wysokości); środek nachodzi na nie o 1 px. */
 const CAP = 27
+/** Nazwa wybranej pozycji: odstęp między literami (ms) i skąd się podnoszą (px). */
+const LETTER_STAGGER = 18
+const LETTER_RISE = 6
+/** Ruch jednej litery i opóźnienie nowej nazwy (pigułka musi się zbliżyć). */
+const LETTER_MS = 260
+const LETTER_DELAY = 80
+/** Wejście i ta sama krzywa odwrócona w czasie dla wyjścia: znikanie jest lustrem pojawiania się. */
+const LETTER_IN = 'cubic-bezier(.2,.8,.2,1)'
+const LETTER_OUT = 'cubic-bezier(.8,0,.8,.2)'
+
+/** Przejście między wysepkami: pigułka chowa się i wyrasta jako kropka tej szerokości (px)… */
+const EDGE_NUB = 24
+/** …przy wewnętrznej krawędzi wysepki (jej `p-1`). */
+const EDGE_INSET = 4
+/** Stara pigułka znika szybciej, niż nowa wyrasta. */
+const LEAVE_TIMING = { duration: 0.25, bounce: 0 }
+
+/** Która wysepka zawiera środek pudełka (-1, gdy żadna). */
+const islandAt = (b: Box, islands: Box[]) =>
+  islands.findIndex((i) => {
+    const mid = b.left + b.width / 2
+    return mid >= i.left && mid <= i.left + i.width
+  })
 
 const boxOf = (el: Element, origin: DOMRect): Box => {
   const r = el.getBoundingClientRect()
@@ -65,7 +88,15 @@ export function useNavPill(
         }
       : prev
 
-    const moving = [mark, ...links, ...islands, ...skins, ...skins.flatMap((s) => [...s.children])]
+    const letters = [...root.querySelectorAll('[data-letter]')]
+    const moving = [
+      mark,
+      ...links,
+      ...islands,
+      ...skins,
+      ...skins.flatMap((s) => [...s.children]),
+      ...letters,
+    ]
     for (const el of moving)
       for (const a of el.getAnimations()) if (a.id.startsWith('nav-')) a.cancel()
 
@@ -94,15 +125,56 @@ export function useNavPill(
       width: `${p.width}px`,
       height: `${p.height}px`,
     })
-    run(
-      mark,
-      {
-        opacity: 1,
-        transform: slide(from.pill.left - p.left, from.pill.width / p.width),
-      },
-      { opacity: 1, transform: slide(0) },
-      'nav-pill',
-    )
+    const fromIsland = islandAt(from.pill, from.islands)
+    const toIsland = islandAt(p, now.islands)
+    const was = from.islands[fromIsland]
+    const into = now.islands[toIsland]
+    if (fromIsland !== toIsland && was && into) {
+      // Między wysepkami pigułka nie jedzie przez „+”: znika przy krawędzi starej wysepki
+      // od strony „+” i wyrasta przy krawędzi nowej, od tej samej strony.
+      const right = toIsland > fromIsland
+      const nub = Math.min(EDGE_NUB, p.width, from.pill.width)
+      const enterAt = right ? into.left + EDGE_INSET : into.left + into.width - EDGE_INSET - nub
+      const leaveAt = right ? was.left + was.width - EDGE_INSET - nub : was.left + EDGE_INSET
+      run(
+        mark,
+        { opacity: 0, transform: slide(enterAt - p.left, nub / p.width) },
+        { opacity: 1, transform: slide(0) },
+        'nav-pill',
+      )
+      const ghost = document.createElement('span')
+      ghost.setAttribute('aria-hidden', 'true')
+      ghost.className = mark.className
+      Object.assign(ghost.style, {
+        left: `${from.pill.left}px`,
+        top: `${from.pill.top}px`,
+        width: `${from.pill.width}px`,
+        height: `${from.pill.height}px`,
+      })
+      mark.before(ghost)
+      ghost
+        .animate(
+          [
+            { opacity: 1, transform: slide(0) },
+            {
+              opacity: 0,
+              transform: slide(leaveAt - from.pill.left, nub / from.pill.width),
+            },
+          ],
+          { ...springTiming(LEAVE_TIMING), id: 'nav-ghost' },
+        )
+        .finished.catch(() => {})
+        .finally(() => ghost.remove())
+    } else
+      run(
+        mark,
+        {
+          opacity: 1,
+          transform: slide(from.pill.left - p.left, from.pill.width / p.width),
+        },
+        { opacity: 1, transform: slide(0) },
+        'nav-pill',
+      )
     for (const l of links) hold(l, { backgroundColor: 'transparent' })
 
     islands.forEach((island, i) => {
@@ -139,22 +211,61 @@ export function useNavPill(
       if (Math.abs(dx) > 0.5) run(l, { transform: slide(dx) }, { transform: slide(0) })
     }
 
-    // Nazwa pojawia się, gdy pigułka już się zbliża; poprzednia gaśnie tam, gdzie była.
-    label?.animate(
-      { opacity: [0, 1] },
-      { duration: 180, delay: 90, easing: 'ease-out', fill: 'backwards', id: 'nav-label' },
-    )
+    // Nazwa pojawia się, gdy pigułka już się zbliża: litery podnoszą się kolejno. Poprzednia
+    // znika tym samym ruchem odwróconym: litery opadają od ostatniej, w tym samym tempie.
+    label?.querySelectorAll('[data-letter]').forEach((letter, i) => {
+      letter.animate(
+        [
+          { opacity: 0, transform: `translateY(${LETTER_RISE}px)` },
+          { opacity: 1, transform: 'none' },
+        ],
+        {
+          duration: LETTER_MS,
+          delay: LETTER_DELAY + i * LETTER_STAGGER,
+          easing: LETTER_IN,
+          fill: 'backwards',
+          id: 'nav-label',
+        },
+      )
+    })
     if (prev?.label && !flying) {
       const old = document.createElement('span')
-      old.textContent = prev.label.text
       old.setAttribute('aria-hidden', 'true')
-      old.className =
-        'pointer-events-none absolute text-sm font-bold whitespace-nowrap text-accent opacity-0'
+      old.className = 'pointer-events-none absolute text-sm font-bold whitespace-nowrap text-accent'
       old.style.left = `${prev.label.box.left}px`
       old.style.top = `${prev.label.box.top}px`
+      const letters = [...prev.label.text].map((ch) => {
+        const span = document.createElement('span')
+        span.className = 'inline-block'
+        span.textContent = ch
+        return span
+      })
+      old.append(...letters)
       root.append(old)
-      old.animate({ opacity: [1, 0] }, { duration: 120, easing: 'ease-out' })
-      setTimeout(() => old.remove(), 200)
+      const runs = letters.map((letter, i) =>
+        letter.animate(
+          [
+            { opacity: 1, transform: 'none' },
+            { opacity: 0, transform: `translateY(${LETTER_RISE}px)` },
+          ],
+          {
+            duration: LETTER_MS,
+            delay: (letters.length - 1 - i) * LETTER_STAGGER,
+            easing: LETTER_OUT,
+            fill: 'both',
+          },
+        ),
+      )
+      // Nazwa chowa się w ikonę razem z kurczącą się pozycją, więc sąsiad nie najeżdża na litery.
+      runs.push(
+        old.animate(
+          { clipPath: ['inset(0 0 0 0)', 'inset(0 100% 0 0)'] },
+          { ...timing, fill: 'both' },
+        ),
+      )
+      void Promise.all(runs.map((a) => a.finished))
+        .catch(() => {})
+        .finally(() => old.remove())
     }
   })
 }

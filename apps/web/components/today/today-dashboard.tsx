@@ -154,9 +154,17 @@ export function TodayDashboard({ userName }: { userName: string }) {
         }
       />
       <SessionBanner />
-      <TicketsButton start={planDate} className="mt-1" />
-      {/* Przed wyjazdem pakowanie jest ważniejsze niż reszta planu. */}
-      {showPackingBar(today, startDate, trip.packingDays) && <PackingProgress />}
+      {/* Bilety i pakowanie obok siebie; bez biletów pakowanie zajmuje cały wiersz.
+          Tuż przed wyjazdem (ustawienie dni pakowania) kafelek pakowania jest wyróżniony. */}
+      {!after && (
+        <div className="mt-1 flex gap-1">
+          <TicketsButton start={planDate} className="flex-1 basis-0" />
+          <PackingProgress
+            soon={showPackingBar(today, startDate, trip.packingDays)}
+            className="flex-1 basis-0"
+          />
+        </div>
+      )}
 
       {during ? (
         <>

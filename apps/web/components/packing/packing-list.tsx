@@ -467,8 +467,8 @@ function CategoryButton({
   )
 }
 
-/** Postęp pakowania w „dziś” przed wyjazdem; otwiera drawer z listą. */
-export function PackingProgress() {
+/** Kafelek pakowania w „dziś”; otwiera drawer z listą. `soon` = tuż przed wyjazdem (wyróżniony). */
+export function PackingProgress({ soon, className }: { soon?: boolean; className?: string }) {
   const items = usePacking()
   const packed = items.filter((i) => i.packed).length
   const done = items.length > 0 && packed === items.length
@@ -476,15 +476,24 @@ export function PackingProgress() {
     <button
       type="button"
       onClick={openPacking}
-      className="island flex min-h-11 items-center gap-2 px-3 text-left text-sm hover:border-accent"
+      className={cx(
+        'island press flex min-h-11 min-w-0 items-center gap-2 p-3 text-left hover:border-accent',
+        soon && !done && 'border-accent',
+        className,
+      )}
     >
-      <Luggage className="size-5 text-accent" aria-hidden="true" />
-      <span className="font-bold">lista pakowania</span>
-      <span className="text-xs text-subtle">
-        {items.length ? `spakowane ${packed} z ${items.length}` : 'jeszcze pusta'}
+      <Luggage className="size-5 shrink-0 text-accent" aria-hidden="true" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-bold">pakowanie</span>
+        <span className={cx('block truncate text-xs', done ? 'text-green' : 'text-subtle')}>
+          {done
+            ? '• wszystko spakowane'
+            : items.length
+              ? `${packed} z ${items.length}`
+              : 'jeszcze pusta'}
+        </span>
       </span>
-      {done && <span className="text-xs text-green">• wszystko</span>}
-      <ChevronRight className="ml-auto size-4 text-muted" aria-hidden="true" />
+      <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden="true" />
     </button>
   )
 }

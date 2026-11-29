@@ -2,12 +2,10 @@
 
 import { LayoutDashboard, List, Luggage, Map as MapIcon, Sun } from 'lucide-react'
 import Link from 'next/link'
-import { useParams, usePathname, useRouter } from 'next/navigation'
+import { useParams, usePathname } from 'next/navigation'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { cx } from '@/components/ui'
 import { useExit } from '@/lib/exit'
-import { SpringMotion } from '@/lib/motion'
-import { project, release, VelocityTracker } from '@/lib/spring'
 import { useDismiss } from '@/lib/use-dismiss'
 import { useScrollHidden } from '@/lib/use-scroll-direction'
 import { useNavPill } from './use-nav-pill'
@@ -28,11 +26,6 @@ export function navDirection(from: number, to: number): string[] | undefined {
 /** Wysepka menu: pełne tło `raised`, obwódka `sel`, cień warstwy pływającej. */
 export const NAV_ISLAND =
   'pointer-events-auto flex items-center gap-0.5 rounded-full border border-sel bg-raised p-1 shadow-float'
-/** Część szerokości ekranu, za którą (z rzutem prędkości) gest zmienia widok. */
-const SWIPE_PART = 0.3
-/** Widok idzie za palcem z oporem; za pierwszym i ostatnim większym. */
-const SWIPE_FOLLOW = 0.35
-const SWIPE_EDGE = 0.12
 export const NAV_SLOT = 'nav-slot'
 /**
  * Zdarzenie „miejsce na „+” gotowe”. Widok wstawia tam „+” portalem dopiero po hydratacji menu:
@@ -40,20 +33,6 @@ export const NAV_SLOT = 'nav-slot'
  * nieuwodnionym menu to błąd hydratacji (React buduje menu od nowa i „+” zostaje w odpiętym węźle).
  */
 export const NAV_SLOT_READY = 'nav-slot-ready'
-
-/** Zdejmuje z ekranu przesunięcie z gestu. */
-function clear(el: HTMLElement | null) {
-  if (!el) return
-  el.style.transform = ''
-  el.style.opacity = ''
-}
-
-/** Widoczny ekran (ukryte przez router widoki mają display: none). */
-function activePage(): HTMLElement | null {
-  for (const el of document.querySelectorAll<HTMLElement>('.app main'))
-    if (el.offsetParent !== null || el.getClientRects().length) return el
-  return null
-}
 
 /**
  * Menu wyjazdu w dwóch wysepkach: dziś, lista, „+” widoku, tablica, mapa (pogoda jest w „dziś”). Poza wyjazdem prowadzi do ostatnio
@@ -106,106 +85,6 @@ export function BottomNav({
   const pill = useRef<HTMLSpanElement>(null)
   useNavPill(island, pill, items.find((i) => i.active)?.view)
   const activeIndex = VIEWS.findIndex((v) => pathname.endsWith(`/${v.view}`))
-
-  // Przesunięcie palcem w bok zmienia ekran. Na Tablicy i Mapie palec rusza widokiem, więc tam nie.
-  const router = useRouter()
-  const order = tripId ? items.map((i) => i.href) : []
-  const orderKey = order.join()
-  useEffect(() => {
-    if (!/\/(today|list)$/.test(pathname) || !orderKey) return
-    const hrefs = orderKey.split(',')
-    let start: { x: number; y: number } | null = null
-    // Widok idzie za palcem (z oporem), więc widać, że gest działa i dokąd prowadzi.
-    let page: HTMLElement | null = null
-    let dragging = false
-    const speed = new VelocityTracker()
-    const slide = new SpringMotion((x) => [
-      [
-        page,
-        {
-          transform: x === 0 ? 'none' : `translateX(${x}px)`,
-          opacity: String(1 - Math.min(Math.abs(x) / 400, 0.25)),
-        },
-      ],
-    ])
-    const from = () => hrefs.indexOf(window.location.pathname)
-    const down = (e: TouchEvent) => {
-      const t = e.touches[0]
-      const target = e.target as HTMLElement
-      // Filtry przewijane w bok, pola tekstowe i otwarte okna mają własne gesty.
-      const own = target.closest('.overflow-x-auto, input, textarea, [role=dialog]')
-      start = t && e.touches.length === 1 && !own ? { x: t.clientX, y: t.clientY } : null
-      dragging = false
-      if (!start || !t) return
-      slide.set(0)
-      clear(page)
-      page = activePage()
-      speed.reset(e.timeStamp, t.clientX)
-    }
-    const move = (e: TouchEvent) => {
-      const t = e.touches[0]
-      if (!start || !t || !page) return
-      const dx = t.clientX - start.x
-      const dy = t.clientY - start.y
-      if (!dragging) {
-        // Ruch w pionie to przewijanie — gest odpada do końca dotyku.
-        if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
-          start = null
-          return
-        }
-        if (Math.abs(dx) < 12) return
-        dragging = true
-      }
-      speed.add(e.timeStamp, t.clientX)
-      // Za krawędzią (pierwszy/ostatni widok) opór jest większy.
-      const edge = !hrefs[from() + (dx < 0 ? 1 : -1)]
-      slide.set(dx * (edge ? SWIPE_EDGE : SWIPE_FOLLOW))
-    }
-    /** Powrót na miejsce z prędkością palca; `transform` znika, żeby nie zmieniał układu `fixed`. */
-    const settle = (velocity = 0) => {
-      const el = page
-      if (slide.value === 0) return clear(el)
-      slide.to(0, { velocity, spring: release(velocity), onDone: () => clear(el) })
-    }
-    const up = (e: TouchEvent) => {
-      const t = e.changedTouches[0]
-      const at = start
-      start = null
-      if (!at || !t || !dragging) return settle()
-      const dx = t.clientX - at.x
-      const dy = t.clientY - at.y
-      const v = speed.at(e.timeStamp)
-      const aimed = dx + project(v)
-      const i = from()
-      const to = i + (dx < 0 ? 1 : -1)
-      const next = hrefs[to]
-      const enough =
-        Math.sign(aimed) === Math.sign(dx) && Math.abs(aimed) > window.innerWidth * SWIPE_PART
-      if (!next || !enough || Math.abs(dy) > Math.abs(dx) / 2)
-        return settle(v * (next ? SWIPE_FOLLOW : SWIPE_EDGE))
-      navigator.vibrate?.(5)
-      router.push(next, { transitionTypes: navDirection(i, to) })
-    }
-    const cancel = () => {
-      start = null
-      settle()
-    }
-    document.addEventListener('touchstart', down, { passive: true })
-    document.addEventListener('touchmove', move, { passive: true })
-    document.addEventListener('touchend', up, { passive: true })
-    document.addEventListener('touchcancel', cancel, { passive: true })
-    return () => {
-      document.removeEventListener('touchstart', down)
-      document.removeEventListener('touchmove', move)
-      document.removeEventListener('touchend', up)
-      document.removeEventListener('touchcancel', cancel)
-    }
-  }, [pathname, orderKey, router])
-
-  // Po zmianie widoku przesunięcie z gestu znika (ukryty widok wraca potem na swoje miejsce).
-  useEffect(() => {
-    for (const el of document.querySelectorAll<HTMLElement>('.app main')) clear(el)
-  }, [pathname])
 
   if (pathname === '/') return null
 
@@ -314,13 +193,21 @@ function NavItem({
         aria-current={active ? 'page' : undefined}
         className={cx(
           // Ikona zawsze 12 px od lewej: stoi w miejscu, gdy nazwa się zwija i rozwija.
-          'press relative flex h-11 items-center gap-1.5 overflow-hidden rounded-full pl-3',
+          // Bez `.press`: ugięcie wybranej pozycji w trakcie jazdy pigułki trzęsło ikoną i nazwą
+          // (pozycja jednocześnie się rozszerza); reakcją na dotyk jest sama pigułka.
+          'relative flex h-11 transition-colors duration-150 ease-out items-center gap-1.5 overflow-hidden rounded-full pl-3',
           active ? 'bg-active pr-3.5 text-accent' : 'w-11 text-muted hover:text-text',
         )}
       >
         <Icon className="size-5 shrink-0" aria-hidden="true" strokeWidth={1.8} />
+        {/* Litery osobno: przy zmianie pozycji podnoszą się kolejno (use-nav-pill.ts).
+            Czytnik ekranu bierze nazwę z aria-label linku. */}
         <span className={cx('text-sm font-bold whitespace-nowrap', !active && 'opacity-0')}>
-          {label}
+          {[...label].map((ch, i) => (
+            <span key={i} data-letter className="inline-block">
+              {ch}
+            </span>
+          ))}
         </span>
       </Link>
     </li>

@@ -14,8 +14,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PdfPages } from '@/components/attachments/attachment-viewer'
 import { TYPE_STYLE } from '@/components/card/type-style'
+import { Drawer } from '@/components/drawer'
 import { cx } from '@/components/ui'
-import { useExit } from '@/lib/exit'
 import { scrollBehavior } from '@/lib/motion'
 import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
@@ -105,16 +105,18 @@ export function TicketsButton({
           type="button"
           onClick={() => setOpen(true)}
           className={cx(
-            'island flex min-h-11 items-center gap-2 px-3 text-sm hover:border-accent',
+            'island press flex min-h-11 min-w-0 items-center gap-2 p-3 text-left hover:border-accent',
             className,
           )}
         >
-          <Ticket className="size-5 text-accent" aria-hidden="true" />
-          <span className="font-bold">bilety</span>
-          <span className="text-xs text-subtle">
-            {today ? `dziś · ${today}` : 'w najbliższych dniach'}
+          <Ticket className="size-5 shrink-0 text-accent" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-sm font-bold">bilety</span>
+            <span className="block truncate text-xs text-subtle">
+              {today ? `dziś · ${today}` : 'w najbliższych dniach'}
+            </span>
           </span>
-          <ChevronRight className="ml-auto size-4 text-muted" aria-hidden="true" />
+          <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden="true" />
         </button>
       )}
       {open &&
@@ -132,29 +134,10 @@ function TicketsSheet({ days, onClose }: { days: TicketDay[]; onClose: () => voi
   const [viewing, setViewing] = useState<{ slides: Slide[]; index: number } | null>(null)
   const all = days.flatMap((d) => d.items.flatMap((i) => i.files))
   const missing = useMissing(all)
-  useDismiss(!viewing, onClose)
-  const exit = useExit()
   const labels = ['dziś', 'jutro', 'pojutrze']
 
   return (
-    <div
-      ref={exit}
-      role="dialog"
-      aria-modal="true"
-      aria-label="bilety"
-      className="fade-in fixed inset-0 z-(--z-panel) flex flex-col bg-bg"
-    >
-      <header className="flex shrink-0 items-center gap-1 border-b border-line p-1 pt-[max(4px,env(safe-area-inset-top))]">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="zamknij bilety"
-          className="press flex size-11 items-center justify-center text-muted hover:text-accent"
-        >
-          <X className="size-5" aria-hidden="true" />
-        </button>
-        <h2 className="font-bold">bilety</h2>
-      </header>
+    <Drawer title="bilety" onClose={onClose}>
       <div className="flex flex-1 flex-col gap-1 overflow-y-auto p-1 pb-8">
         {days.map((day, d) => {
           const slides = day.items.flatMap((i) => i.files.map((file) => ({ card: i.card, file })))
@@ -207,14 +190,17 @@ function TicketsSheet({ days, onClose }: { days: TicketDay[]; onClose: () => voi
           )
         })}
       </div>
-      {viewing && (
-        <TicketViewer
-          slides={viewing.slides}
-          start={viewing.index}
-          onClose={() => setViewing(null)}
-        />
-      )}
-    </div>
+      {/* Poza arkuszem: w ruchu ma `transform`, a pełny ekran nie może zależeć od jego warstwy. */}
+      {viewing &&
+        createPortal(
+          <TicketViewer
+            slides={viewing.slides}
+            start={viewing.index}
+            onClose={() => setViewing(null)}
+          />,
+          document.body,
+        )}
+    </Drawer>
   )
 }
 
