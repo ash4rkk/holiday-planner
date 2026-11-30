@@ -65,8 +65,10 @@ import { useCardSheet } from '@/lib/use-card-sheet'
 import { useDayPlans } from '@/lib/use-day-plans'
 import { useDismiss } from '@/lib/use-dismiss'
 import { openPacking } from '@/lib/use-packing-drawer'
+import { useScrollMemory } from '@/lib/use-scroll-memory'
 import { useTripNow } from '@/lib/use-trip-now'
 import { useWide } from '@/lib/use-wide'
+import { scrollKey } from '@/lib/view-position'
 import { useAttachments, useCards, useSettledCards, useTrip } from '@/lib/yjs/trip-doc'
 import { VariantCarousel } from './variant-carousel'
 
@@ -80,6 +82,7 @@ const monthName = (date: string) => monthFmt.format(new Date(`${date}T12:00:00Z`
 
 export function TripList() {
   const { trip, doc, ready, templates } = useTrip()
+  useScrollMemory(scrollKey(trip.id, 'list'))
   // Waluta główna wyjazdu (pierwsza z listy); bez walut — same złotówki.
   const main = trip.currencies[0] ?? 'PLN'
   const { openId, isNew, open, close } = useCardSheet()

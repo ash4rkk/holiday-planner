@@ -109,6 +109,7 @@ import { useDayPlans } from '@/lib/use-day-plans'
 import { useDismiss } from '@/lib/use-dismiss'
 import { useTripNow } from '@/lib/use-trip-now'
 import { useWide } from '@/lib/use-wide'
+import { readPosition, savePosition, viewportKey } from '@/lib/view-position'
 import {
   useAttachments,
   useCards,
@@ -176,14 +177,12 @@ export function Board() {
   )
 }
 
-function readViewport(tripId: string): Viewport | undefined {
-  try {
-    const raw = localStorage.getItem(`planer-viewport-${tripId}`)
-    return raw ? (JSON.parse(raw) as Viewport) : undefined
-  } catch {
-    return undefined
-  }
-}
+/**
+ * Zapisany widok Tablicy: tylko z dzisiaj. Po przerwie lepiej pokazać dzisiejszy dzień niż miejsce,
+ * w którym ktoś skończył przeglądanie tydzień temu.
+ */
+const readViewport = (tripId: string) =>
+  readPosition<Viewport>(viewportKey(tripId), { sameDay: true })
 
 /** Plan jednego dnia dla strzałek; osobny komponent, bo dni jest zmienna liczba. */
 function DayPlans({
@@ -1041,6 +1040,36 @@ function BoardCanvas() {
     [],
   )
 
+  /**
+   * Zapis położenia Tablicy. Woła go gest (`onMoveEnd`), ale też schowanie widoku — kadrowanie dnia
+   * strzałkami, „ułóż wg dni” i wyśrodkowanie przy upuszczaniu karty ruszają widok z kodu, a wtedy
+   * `onMoveEnd` nie zawsze dochodzi.
+   */
+  const saveViewport = useCallback(() => {
+    if (!ready) return
+    savePosition(viewportKey(trip.id), rf.getViewport())
+  }, [ready, rf, trip.id])
+
+  /**
+   * Powrót na Tablicę: widok wraca tam, gdzie był. Przy `cacheComponents` ukryty widok ma zerowy
+   * rozmiar, a React Flow potrafi przy tym zgubić powiększenie i pokazać wszystko oddalone —
+   * dlatego po pokazaniu ustawiamy zapisane położenie wprost, zamiast liczyć na stan biblioteki.
+   */
+  useEffect(() => {
+    if (!ready) return
+    const saved = readViewport(trip.id)
+    if (saved) requestAnimationFrame(() => void rf.setViewport(saved))
+    const onHide = () => saveViewport()
+    window.addEventListener('pagehide', onHide)
+    document.addEventListener('visibilitychange', onHide)
+    return () => {
+      window.removeEventListener('pagehide', onHide)
+      document.removeEventListener('visibilitychange', onHide)
+      // Zwinięcie efektów = schowanie widoku (albo wyjście): zapisujemy, gdzie zostało.
+      saveViewport()
+    }
+  }, [ready, rf, trip.id, saveViewport])
+
   // Pierwsze otwarcie bez zapisanego widoku: wszystko w kadrze.
   const fitted = useRef(false)
   useEffect(() => {
@@ -1631,9 +1660,7 @@ function BoardCanvas() {
             clearTimeout(moveEnd.current)
             moveEnd.current = setTimeout(() => {
               setShown(dayInViewRef.current())
-              try {
-                localStorage.setItem(`planer-viewport-${trip.id}`, JSON.stringify(viewport))
-              } catch {}
+              savePosition(viewportKey(trip.id), viewport)
             }, 120)
           }}
           defaultViewport={savedViewport ?? { x: 16, y: 120, zoom: 0.8 }}

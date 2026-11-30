@@ -26,6 +26,8 @@ import { SessionBanner, TripStatus } from '@/components/trip-status'
 import { cx } from '@/components/ui'
 import { weatherIcon } from '@/components/weather'
 import { useCardSheet } from '@/lib/use-card-sheet'
+import { useScrollMemory } from '@/lib/use-scroll-memory'
+import { scrollKey } from '@/lib/view-position'
 import { useCards, useTrip } from '@/lib/yjs/trip-doc'
 
 /** Dni szczegółowe: dziś i 6 kolejnych (prognoza godzinowa). Dalej — orientacyjnie. */
@@ -91,6 +93,7 @@ type Day = {
 /** Pogoda na dni wyjazdu: 7 dni od dziś co godzinę, dalsze dni orientacyjnie. */
 export function TripWeather({ fallback }: { fallback?: LatLng }) {
   const { trip } = useTrip()
+  useScrollMemory(scrollKey(trip.id, 'weather'))
   const cards = useCards()
   const sheet = useCardSheet()
   const today = todayLocal()

@@ -49,6 +49,8 @@ import { useCardSheet } from '@/lib/use-card-sheet'
 import { useDayPlans } from '@/lib/use-day-plans'
 import { useFetchCached } from '@/lib/use-fetch-cached'
 import { locate, usePosition } from '@/lib/use-position'
+import { useScrollMemory } from '@/lib/use-scroll-memory'
+import { scrollKey } from '@/lib/view-position'
 import { useSettledCards, useTrip } from '@/lib/yjs/trip-doc'
 
 const nowHHMM = (d = new Date()) =>
@@ -64,6 +66,7 @@ function daysLabel(n: number) {
  */
 export function TodayDashboard({ userName }: { userName: string }) {
   const { trip } = useTrip()
+  useScrollMemory(scrollKey(trip.id, 'today'))
   const sheet = useCardSheet()
   // Pisanie w otwartej karcie ma pierwszeństwo; widok pod nią nadąża chwilę później.
   const cards = useSettledCards(Boolean(sheet.openId))
