@@ -18,7 +18,9 @@ export function decodeEntities(text: string): string {
         code[1]?.toLowerCase() === 'x' ? Number.parseInt(code.slice(2), 16) : Number(code.slice(1))
       return Number.isFinite(n) && n > 0 && n < 0x110000 ? String.fromCodePoint(n) : m
     }
-    return ENTITIES[code.toLowerCase()] ?? m
+    // Własne klucze: „&constructor;” dałoby tekst funkcji z Object.prototype.
+    const name = code.toLowerCase()
+    return Object.hasOwn(ENTITIES, name) ? (ENTITIES[name] as string) : m
   })
 }
 

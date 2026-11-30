@@ -1,5 +1,7 @@
 import type { Amount } from './amounts'
+import type { Booking } from './booking'
 import { daysBetween, formatShortDate } from './dates'
+import type { OpeningHours } from './opening'
 import type { TravelMode } from './route-plan'
 
 export const CARD_TYPES = ['stay', 'sight', 'food', 'transport', 'note'] as const
@@ -80,6 +82,10 @@ export type CardFields = {
   skipped?: boolean
   /** Jak dojechać na tę kartę (nocleg: powrót wieczorem); bez pola = tryb całego wyjazdu. */
   arriveMode?: TravelMode
+  /** Godziny otwarcia sprawdzone w sieci (AI, po zatwierdzeniu) — z nich liczy się etykieta kolizji. */
+  opening?: OpeningHours
+  /** Czy trzeba bilet albo rezerwację, gdzie i do kiedy (sprawdzone razem z godzinami). */
+  booking?: Booking
   /** Ile minut przed godziną karty trzeba być na miejscu (lot, pociąg); bez pola = domyślnie wg typu. */
   arriveEarlyMin?: number
 }
@@ -104,6 +110,8 @@ export type EditableCardFields = Pick<
   | 'skipped'
   | 'arriveMode'
   | 'arriveEarlyMin'
+  | 'opening'
+  | 'booking'
 >
 
 export type CardSnapshot = CardFields & {
@@ -210,18 +218,31 @@ export function placeLine(
   return to ? `→ ${to}` : from || undefined
 }
 
-const TIME = '([01]?\\d|2[0-3])[:.]([0-5]\\d)'
+// Godzina z dwukropkiem albo kropką („8.54”). Kropkowa nie może być częścią daty: „14.07–15.07”
+// czy „14.07.2027” to dni, a w tekście biletu stoją przed godzinami — wtedy przyjazd wychodził 15:07.
+const time = (sep: string) => `(?<![\\d.])([01]?\\d|2[0-3])${sep}([0-5]\\d)(?![\\d]|\\.\\d)`
 const pad = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`
 
 /**
  * Godzina przyjazdu z tekstu biletu, gdy AI zostawiło ją tylko w opisie: „08:54 → 19:49”,
  * „08:54 - 19:49”, „przyjazd: 19:49”, „przylot 19:49”, „arrival 19:49”. Bez dopasowania — undefined.
+ * Najpierw godziny z dwukropkiem; kropkowe tylko, gdy innych nie ma.
  */
 export function arrivalFromText(text: string): string | undefined {
-  // Najpierw para „odjazd → przyjazd” (etykieta „odjazd / przyjazd” stoi przed obiema godzinami).
-  const span = text.match(new RegExp(`${TIME}\\s*(?:→|->|–|—|-)\\s*${TIME}`))
-  if (span) return pad(span[3] as string, span[4] as string)
-  const label = text.match(new RegExp(`(?:przyjazd|przylot|arrival|arr\\.?)\\D{0,12}?${TIME}`, 'i'))
-  if (label) return pad(label[1] as string, label[2] as string)
+  for (const sep of [':', '\\.']) {
+    const t = time(sep)
+    // Para „odjazd → przyjazd” (etykieta „odjazd / przyjazd” stoi przed obiema godzinami). Przy
+    // kropkach najpierw etykieta: „14.07–15.07” to równie dobrze zakres dat.
+    const span = () => {
+      const m = text.match(new RegExp(`${t}\\s*(?:→|->|–|—|-)\\s*${t}`))
+      return m ? pad(m[3] as string, m[4] as string) : undefined
+    }
+    const label = () => {
+      const m = text.match(new RegExp(`(?:przyjazd|przylot|arrival|arr\\.?)\\D{0,12}?${t}`, 'i'))
+      return m ? pad(m[1] as string, m[2] as string) : undefined
+    }
+    const found = sep === ':' ? (span() ?? label()) : (label() ?? span())
+    if (found) return found
+  }
   return undefined
 }

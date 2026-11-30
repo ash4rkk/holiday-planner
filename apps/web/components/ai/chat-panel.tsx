@@ -13,8 +13,10 @@ import {
   formatAmount,
   formatShortDate,
   matchingCard,
+  openingSummary,
   type ProposalDecision,
   proposalText,
+  readCards,
   todayLocal,
   undoable,
 } from '@planer/core'
@@ -28,6 +30,7 @@ import { askConfirm } from '@/components/confirm-dialog'
 import { cx } from '@/components/ui'
 import { chatSuggestions } from '@/lib/chat-suggestions'
 import { useExit } from '@/lib/exit'
+import { type ChatQuestion, randomId, shareStore } from '@/lib/share-store'
 import { offerUndo } from '@/lib/undo'
 import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
@@ -357,13 +360,25 @@ function Proposals({
         )
       })}
       {open.length > 1 && (
-        <button
-          type="button"
-          onClick={() => add(open, 'idea')}
-          className="min-h-11 text-xs font-bold text-accent"
-        >
-          wszystkie do pomysłów · {open.length}
-        </button>
+        <div className="grid grid-cols-2 gap-1">
+          <button
+            type="button"
+            onClick={() => add(open, 'idea')}
+            className="min-h-11 text-xs font-bold text-accent"
+          >
+            wszystkie do pomysłów · {open.length}
+          </button>
+          {/* Wszystkie z terminem naraz: inaczej przy kilkunastu kartach to kilkanaście dotknięć. */}
+          {open.some((i) => cards[i]?.date || cards[i]?.variantOf) && (
+            <button
+              type="button"
+              onClick={() => add(open, 'plan')}
+              className="min-h-11 text-xs font-bold text-accent"
+            >
+              wszystkie do planu · {open.length}
+            </button>
+          )}
+        </div>
       )}
     </div>
   )
@@ -377,7 +392,11 @@ function changeApplied(change: CardChange, card: CardSnapshot): boolean {
     (!change.durationMin || card.durationMin === change.durationMin) &&
     (change.status === undefined || (card.status ?? null) === change.status) &&
     (!change.location || card.location?.name === change.location.name) &&
-    (!change.appendText || card.preview.includes(change.appendText.split('\n')[0] ?? ''))
+    (!change.appendText || card.preview.includes(change.appendText.split('\n')[0] ?? '')) &&
+    (!change.amount || Boolean(card.amounts?.length)) &&
+    (!change.opening || card.opening?.checkedAt === change.opening.checkedAt) &&
+    (!change.toIdeas || !card.date) &&
+    (!change.skip || Boolean(card.skipped))
   )
 }
 
@@ -406,6 +425,16 @@ function changeRows(change: CardChange, card: CardSnapshot): [string, string, st
       card.location?.name ?? '—',
       [change.location.name, change.location.address].filter(Boolean).join(' · '),
     ])
+  if (change.amount) rows.push(['kwota', '—', formatAmount(change.amount)])
+  if (change.opening)
+    rows.push([
+      'godziny',
+      card.opening ? openingSummary(card.opening) : '—',
+      openingSummary(change.opening),
+    ])
+  if (change.toIdeas)
+    rows.push(['dzień', card.date ? formatShortDate(card.date) : 'bez dnia', 'do pomysłów'])
+  if (change.skip) rows.push(['pominięta', '', 'tak'])
   if (change.appendText) rows.push(['dopisek', '', change.appendText])
   return rows
 }
@@ -424,18 +453,52 @@ function ChangeProposals({
 }) {
   const { doc } = useTrip()
   const cards = useCards()
-  const apply = (i: number, change: CardChange) => {
-    const { undo, dispose } = undoable(doc, () => applyCardChange(doc, change))
-    decide(`c${i}`, 'applied')
+  const [failed, setFailed] = useState<number[]>([])
+  /**
+   * Zastosowanie zmian z potwierdzeniem: po zapisie czytamy karty z dokumentu i decyzję zapisujemy
+   * tylko wtedy, gdy zmiana naprawdę w nich jest. Inaczej czat pisał „zastosowano” także wtedy, gdy
+   * nic się nie zapisało.
+   */
+  const apply = (indexes: number[]) => {
+    const picked = indexes
+      .map((i) => [i, changes[i]] as const)
+      .filter((pair): pair is readonly [number, CardChange] => Boolean(pair[1]))
+    if (!picked.length) return
+    const { undo, dispose } = undoable(doc, () => {
+      for (const [, change] of picked) applyCardChange(doc, change, cards)
+    })
+    const after = readCards(doc)
+    const done: number[] = []
+    const missed: number[] = []
+    for (const [i, change] of picked) {
+      const card = after.find((c) => c.id === change.cardId)
+      if (card && changeApplied(change, card)) done.push(i)
+      else missed.push(i)
+    }
+    setFailed(missed)
+    if (!done.length) {
+      undo()
+      dispose()
+      return
+    }
+    for (const i of done) decide(`c${i}`, 'applied')
     offerUndo(
-      'zmiana zastosowana',
+      done.length > 1 ? `zastosowano zmian: ${done.length}` : 'zmiana zastosowana',
       () => {
         undo()
-        decide(`c${i}`, null)
+        for (const i of done) decide(`c${i}`, null)
       },
       dispose,
     )
   }
+  const open = changes
+    .map((_, i) => i)
+    .filter((i) => {
+      const change = changes[i]
+      if (!change || decisions[`c${i}`]) return false
+      const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
+      return Boolean(card) && !changeApplied(change, card as CardSnapshot)
+    })
   return (
     <div className="mt-2 flex flex-col gap-1">
       {changes.map((change, i) => {
@@ -474,6 +537,9 @@ function ChangeProposals({
                 </li>
               ))}
             </ul>
+            {failed.includes(i) && (
+              <p className="mt-1 text-xs text-red">● nie udało się zapisać tej zmiany w karcie</p>
+            )}
             {state ? (
               <p className="mt-1 flex items-center gap-1 text-xs text-subtle">
                 {state === 'applied' && <Check className="size-3.5" aria-hidden="true" />}
@@ -483,7 +549,7 @@ function ChangeProposals({
               <div className="mt-1 grid grid-cols-2 gap-1">
                 <button
                   type="button"
-                  onClick={() => apply(i, change)}
+                  onClick={() => apply([i])}
                   className="min-h-11 rounded-small bg-blue text-xs font-bold text-bg"
                 >
                   zastosuj
@@ -500,6 +566,15 @@ function ChangeProposals({
           </section>
         )
       })}
+      {open.length > 1 && (
+        <button
+          type="button"
+          onClick={() => apply(open)}
+          className="min-h-11 text-xs font-bold text-blue"
+        >
+          zastosuj wszystkie · {open.length}
+        </button>
+      )}
     </div>
   )
 }
@@ -531,6 +606,8 @@ function ChatPanel({
   )
   const [loaded, setLoaded] = useState(false)
   const [offline, setOffline] = useState(false)
+  // Pytania zadane bez zasięgu: czekają w IndexedDB i lecą same, gdy sieć wróci.
+  const [waiting, setWaiting] = useState<ChatQuestion[]>([])
   const [configured, setConfigured] = useState(true)
   const [budget, setBudget] = useState<Budget>()
   const [pending, setPending] = useState<Pending | null>(null)
@@ -626,6 +703,19 @@ function ChatPanel({
   const send = async (text: string) => {
     const question = text.trim()
     if (!question || busy) return
+    // Bez zasięgu pytanie nie przepada: wraca do kolejki i poleci po powrocie sieci.
+    if (!navigator.onLine) {
+      const job: ChatQuestion = {
+        id: randomId(),
+        tripId: trip.id,
+        text: question,
+        createdAt: Date.now(),
+      }
+      setInput('')
+      setWaiting((all) => [...all, job])
+      await shareStore.put('questions', job).catch(() => {})
+      return
+    }
     setInput('')
     setError(undefined)
     setBusy(true)
@@ -734,6 +824,35 @@ function ChatPanel({
     }
   }
 
+  // Kolejka pytań bez zasięgu: wczytanie przy wejściu, wysyłka po powrocie sieci (po jednym).
+  useEffect(() => {
+    let alive = true
+    const load = async () => {
+      const all = await shareStore.all('questions').catch(() => [])
+      if (alive)
+        setWaiting(
+          all.filter((q) => q.tripId === trip.id).sort((a, b) => a.createdAt - b.createdAt),
+        )
+    }
+    void load()
+    const flush = async () => {
+      if (!navigator.onLine) return
+      const all = (await shareStore.all('questions').catch(() => []))
+        .filter((q) => q.tripId === trip.id)
+        .sort((a, b) => a.createdAt - b.createdAt)
+      for (const job of all) {
+        await shareStore.delete('questions', job.id).catch(() => {})
+        setWaiting((rest) => rest.filter((q) => q.id !== job.id))
+        await send(job.text)
+      }
+    }
+    window.addEventListener('online', flush)
+    return () => {
+      alive = false
+      window.removeEventListener('online', flush)
+    }
+  }, [trip.id])
+
   // Pytanie z przycisku „ułóż dzień” / „plan B”: wysyłamy raz, po wczytaniu rozmowy.
   useEffect(() => {
     if (!loaded || !initial || sentInitial.current || offline) return
@@ -767,7 +886,10 @@ function ChatPanel({
   )
   const exit = useExit(wide ? 'panel-left' : 'sheet')
   const overBudget = Boolean(budget && budget.spent >= budget.limit)
-  const blocked = !configured || overBudget || offline
+  // Limit kończy się po cichu: od 80% mówimy o tym zawczasu, zamiast nagle zamilknąć.
+  const budgetLow = Boolean(budget && !overBudget && budget.spent >= budget.limit * 0.8)
+  // Offline nie blokuje pola: pytanie wchodzi do kolejki.
+  const blocked = !configured || overBudget
   const today = todayLocal()
   const suggestions = useMemo(() => chatSuggestions(trip, cards, today), [trip, cards, today])
   const exists = (id: string) => cards.some((c) => c.id === id && !c.deletedAt)
@@ -824,7 +946,7 @@ function ChatPanel({
       >
         {offline && (
           <p className="text-xs text-subtle">
-            ● offline · rozmowa do czytania, pytać można po powrocie zasięgu
+            ● offline · rozmowa do czytania; pytanie wyślę, gdy wróci zasięg
           </p>
         )}
         {loaded && messages.length === 0 && !offline && (
@@ -910,6 +1032,25 @@ function ChatPanel({
           )
         })}
         {/* Stan pracy w trakcie pisania odpowiedzi (np. „czytam bilet.pdf…”) — w tym samym miejscu. */}
+        {budgetLow && budget && (
+          <p className="text-xs text-amber">
+            ● limit AI prawie wyczerpany: zostało{' '}
+            {formatAmount({
+              value: Math.round((budget.limit - budget.spent) * 100) / 100,
+              currency: 'PLN',
+            })}{' '}
+            do końca miesiąca
+          </p>
+        )}
+        {waiting.map((q) => (
+          <div
+            key={q.id}
+            className="ml-8 self-end rounded-island border border-dashed border-line px-3 py-2"
+          >
+            <p className="whitespace-pre-wrap text-muted">{q.text}</p>
+            <p className="text-2xs text-subtle">● czeka na zasięg</p>
+          </div>
+        ))}
         {busy && status && messages.at(-1)?.text && <p className="text-xs text-subtle">{status}</p>}
         {otherAsking && (
           <p className="text-xs text-subtle">{otherAsking.author} pyta · odpowiedź w drodze…</p>
@@ -961,7 +1102,7 @@ function ChatPanel({
             overBudget
               ? 'limit AI na ten miesiąc wyczerpany'
               : offline
-                ? 'czat działa tylko z zasięgiem'
+                ? 'bez zasięgu — wyślę, gdy wróci'
                 : 'zapytaj o plan…'
           }
           disabled={blocked}

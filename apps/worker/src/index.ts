@@ -3,6 +3,7 @@ import {
   composeBriefing,
   dayLegs,
   docFromState,
+  eachSafe,
   readAttachments,
   readCards,
   shiftClock,
@@ -56,46 +57,56 @@ async function leaveReminders() {
       ),
     )
 
-  for (const { trip, state } of rows) {
-    const now = Temporal.Now.zonedDateTimeISO(trip.timezone)
-    const date = now.toPlainDate().toString()
-    if (!trip.startDate || date < trip.startDate || date > (trip.endDate ?? trip.startDate))
-      continue
-    const clock = now.hour * 60 + now.minute
-    for (const leg of legsFromDoc(state, date)) {
-      // Odcinek z innego dnia (zapas przed nocnym lotem) nie pasuje do dzisiejszego zegara.
-      if (!leg.route || !leg.arriveBy || leg.dayOffset) continue
-      const arrive = toMinutes(leg.arriveBy)
-      if (arrive <= clock || arrive - clock > LEAVE_LOOKAHEAD_MIN) continue
-      const request = {
-        ...leg.route,
-        date,
-        leaveAt: leg.leaveAt,
-        arriveBy: leg.arriveBy,
-        mode: leg.mode,
+  await eachSafe(
+    rows,
+    async ({ trip, state }) => {
+      const now = Temporal.Now.zonedDateTimeISO(trip.timezone)
+      const date = now.toPlainDate().toString()
+      if (!trip.startDate || date < trip.startDate || date > (trip.endDate ?? trip.startDate))
+        return
+      const clock = now.hour * 60 + now.minute
+      for (const leg of legsFromDoc(state, date)) {
+        // Odcinek z innego dnia (zapas przed nocnym lotem) nie pasuje do dzisiejszego zegara.
+        if (!leg.route || !leg.arriveBy || leg.dayOffset) continue
+        const arrive = toMinutes(leg.arriveBy)
+        if (arrive <= clock || arrive - clock > LEAVE_LOOKAHEAD_MIN) continue
+        const request = {
+          ...leg.route,
+          date,
+          leaveAt: leg.leaveAt,
+          arriveBy: leg.arriveBy,
+          mode: leg.mode,
+        }
+        const { plan } = await planLeg(request, trip)
+        // Trasa orientacyjna (rozkładu jeszcze nie ma) nie wyznacza godziny wyjścia.
+        if (!plan || plan.estimate) continue
+        const leaveBy = shiftClock(
+          plan.departAt ?? shiftClock(leg.arriveBy, -plan.minutes),
+          -trip.travelBufferMin,
+        )
+        if (clock < toMinutes(leaveBy) - LEAVE_NOTICE_MIN) continue
+        if (!(await markLegAlerted(trip.id, leg, date))) continue
+        await sendPush(
+          {},
+          {
+            title: `czas wyjść · ${leaveBy}`,
+            body: `${plan.minutes} min ${TRAVEL_MODE_LABELS[plan.mode]}, na miejscu o ${leg.arriveBy}`,
+            url: `/trips/${trip.id}/today`,
+            tag: `leave-${leg.id}`,
+          },
+        )
+        console.log(`worker: czas wyjść ${trip.title} ${leaveBy}`)
       }
-      const { plan } = await planLeg(request, trip)
-      // Trasa orientacyjna (rozkładu jeszcze nie ma) nie wyznacza godziny wyjścia.
-      if (!plan || plan.estimate) continue
-      const leaveBy = shiftClock(
-        plan.departAt ?? shiftClock(leg.arriveBy, -plan.minutes),
-        -trip.travelBufferMin,
-      )
-      if (clock < toMinutes(leaveBy) - LEAVE_NOTICE_MIN) continue
-      if (!(await markLegAlerted(trip.id, leg, date))) continue
-      await sendPush(
-        {},
-        {
-          title: `czas wyjść · ${leaveBy}`,
-          body: `${plan.minutes} min ${TRAVEL_MODE_LABELS[plan.mode]}, na miejscu o ${leg.arriveBy}`,
-          url: `/trips/${trip.id}/today`,
-          tag: `leave-${leg.id}`,
-        },
-      )
-      console.log(`worker: czas wyjść ${trip.title} ${leaveBy}`)
-    }
-  }
+    },
+    tripError('czas wyjść'),
+  )
 }
+
+/** Błąd jednego wyjazdu w pętli zadania: do dziennika, pozostałe wyjazdy idą dalej. */
+const tripError =
+  (job: string) =>
+  ({ trip }: { trip: { title: string } }, error: unknown) =>
+    logEvent('error', job, `${trip.title}: ${String(error)}`)
 
 /**
  * Wieczorne podsumowanie na jutro: raz na wyjazd i dzień, o ustawionej godzinie w strefie wyjazdu,
@@ -109,61 +120,78 @@ async function eveningBriefing() {
     .from(trips)
     .innerJoin(tripDocs, eq(tripDocs.tripId, trips.id))
     .where(eq(trips.archived, false))
-  for (const { trip, state } of rows) {
-    if (!trip.startDate) continue
-    const now = Temporal.Now.zonedDateTimeISO(trip.timezone)
-    const tomorrow = addDays(now.toPlainDate().toString(), 1)
-    if (tomorrow < trip.startDate || tomorrow > (trip.endDate ?? trip.startDate)) continue
-    const late = now.hour * 60 + now.minute - toMinutes(settings.time)
-    if (late < 0 || late > BRIEFING_LATE_MIN) continue
-    if ((await briefingSentFor(trip.id)) === tomorrow) continue
-    // Najpierw znacznik: przy awarii w trakcie lepiej nie wysłać niż wysłać dwa razy.
-    await markBriefingSent(trip.id, tomorrow)
+  await eachSafe(
+    rows,
+    async ({ trip, state }) => {
+      if (!trip.startDate) return
+      const now = Temporal.Now.zonedDateTimeISO(trip.timezone)
+      const tomorrow = addDays(now.toPlainDate().toString(), 1)
+      if (tomorrow < trip.startDate || tomorrow > (trip.endDate ?? trip.startDate)) return
+      const late = now.hour * 60 + now.minute - toMinutes(settings.time)
+      if (late < 0 || late > BRIEFING_LATE_MIN) return
+      if ((await briefingSentFor(trip.id)) === tomorrow) return
+      // Najpierw znacznik (atomowy): przy awarii w trakcie lepiej nie wysłać niż wysłać dwa razy,
+      // a drugi worker, który zdążył sprawdzić to samo, tu odpada.
+      if (!(await markBriefingSent(trip.id, tomorrow))) return
 
-    const doc = docFromState(state)
-    const cards = readCards(doc)
-    const start = dayLegs(cards, tomorrow).find((l) => l.kind === 'start' && l.route && l.arriveBy)
-    let leaveBy: string | undefined
-    if (start?.route && start.arriveBy) {
-      const { plan } = await planLeg(
-        {
-          ...start.route,
-          date: tomorrow,
-          arriveBy: start.arriveBy,
-          mode: start.mode,
-          dayOffset: start.dayOffset,
-        },
-        trip,
-      ).catch(() => ({ plan: null }))
-      if (plan && !plan.estimate)
-        leaveBy = shiftClock(
-          plan.departAt ?? shiftClock(start.arriveBy, -plan.minutes),
-          -trip.travelBufferMin,
-        )
-    }
-    const place = weatherPlace(cards, tomorrow)
-    const forecast = place ? await dayForecast(place, tomorrow) : undefined
-    const briefing = composeBriefing({
-      date: tomorrow,
-      cards,
-      attachments: readAttachments(doc),
-      leaveBy,
-      forecast,
-    })
-    doc.destroy()
-    if (!briefing) continue
-    const { sent } = await sendPush(
-      {},
-      { ...briefing, url: `/trips/${trip.id}/today`, tag: `briefing-${trip.id}` },
-    )
-    console.log(`worker: podsumowanie ${trip.title} na ${tomorrow} → ${sent} urządz.`)
+      const doc = docFromState(state)
+      try {
+        await sendBriefing(trip, doc, tomorrow)
+      } finally {
+        doc.destroy()
+      }
+    },
+    tripError('podsumowanie na jutro'),
+  )
+}
+
+async function sendBriefing(
+  trip: typeof trips.$inferSelect,
+  doc: ReturnType<typeof docFromState>,
+  tomorrow: string,
+) {
+  const cards = readCards(doc)
+  const start = dayLegs(cards, tomorrow).find((l) => l.kind === 'start' && l.route && l.arriveBy)
+  let leaveBy: string | undefined
+  if (start?.route && start.arriveBy) {
+    const { plan } = await planLeg(
+      {
+        ...start.route,
+        date: tomorrow,
+        arriveBy: start.arriveBy,
+        mode: start.mode,
+        dayOffset: start.dayOffset,
+      },
+      trip,
+    ).catch(() => ({ plan: null }))
+    if (plan && !plan.estimate)
+      leaveBy = shiftClock(
+        plan.departAt ?? shiftClock(start.arriveBy, -plan.minutes),
+        -trip.travelBufferMin,
+      )
   }
+  const place = weatherPlace(cards, tomorrow)
+  const forecast = place ? await dayForecast(place, tomorrow) : undefined
+  const briefing = composeBriefing({
+    date: tomorrow,
+    cards,
+    attachments: readAttachments(doc),
+    leaveBy,
+    forecast,
+  })
+  if (!briefing) return
+  const { sent } = await sendPush(
+    {},
+    { ...briefing, url: `/trips/${trip.id}/today`, tag: `briefing-${trip.id}` },
+  )
+  console.log(`worker: podsumowanie ${trip.title} na ${tomorrow} → ${sent} urządz.`)
 }
 
 async function sendReminders() {
   for (const r of await dueReminders()) {
     // Najpierw znacznik — przy awarii procesu w trakcie lepiej nie wysłać niż wysłać dwa razy.
-    await markReminderSent(r)
+    // Atomowo: przypomnienie zajęte przez inny proces pomijamy.
+    if (!(await markReminderSent(r))) continue
     const { sent, failed } = await sendPush(
       {},
       {

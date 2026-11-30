@@ -65,3 +65,96 @@ describe('zmiany drugiej osoby', () => {
     expect(changesBody(['a', 'b', 'c', 'd', 'e'])).toBe('a, b i 3 inne')
   })
 })
+
+describe('computeReminders — złe wyprzedzenie z dokumentu (BUGS.md #6)', () => {
+  it('karta z ułamkiem albo ogromną liczbą jest pomijana, reszta przypomnień zostaje', () => {
+    const doc = new Y.Doc()
+    const ok = createCard(doc, { type: 'sight', date: '2027-07-14', time: '10:00' })
+    const half = createCard(doc, { type: 'sight', date: '2027-07-14', time: '11:00' })
+    const huge = createCard(doc, { type: 'sight', date: '2027-07-14', time: '12:00' })
+    const negative = createCard(doc, { type: 'sight', date: '2027-07-14', time: '13:00' })
+    updateCard(doc, half, { remindMin: 1.5 })
+    updateCard(doc, huge, { remindMin: 1e20 })
+    updateCard(doc, negative, { remindMin: -30 })
+    const rows = computeReminders(readCards(doc), 'Rzym', 'Europe/Rome')
+    expect(rows.map((r) => r.cardId)).toEqual([ok])
+  })
+})
+
+describe('computeReminders — karta, która już się zaczęła (BUGS.md #24)', () => {
+  it('karta dopisana po fakcie nie dostaje przypomnienia, przyszła tak', () => {
+    const doc = new Y.Doc()
+    const past = createCard(doc, { type: 'sight', date: '2027-07-14', time: '09:00' })
+    const soon = createCard(doc, { type: 'sight', date: '2027-07-14', time: '11:00' })
+    // 10:30 w Rzymie (CEST, UTC+2)
+    const now = new Date('2027-07-14T08:30:00Z')
+    const rows = computeReminders(readCards(doc), 'Rzym', 'Europe/Rome', undefined, now)
+    expect(rows.map((r) => r.cardId)).toEqual([soon])
+    expect(rows.map((r) => r.cardId)).not.toContain(past)
+  })
+})
+
+describe('przypomnienie o bilecie', () => {
+  const card = (extra: Record<string, unknown>) =>
+    ({
+      id: 'p1',
+      type: 'sight' as const,
+      title: 'Parlament',
+      preview: '',
+      amounts: [],
+      attachmentIds: [],
+      pinned: false,
+      x: 0,
+      y: 0,
+      w: 0,
+      h: 0,
+      arriveEarlyMin: 0,
+      createdAt: '',
+      updatedAt: '',
+      ...extra,
+    }) as never
+
+  const booking = (by?: string) => ({
+    required: true,
+    ...(by && { by }),
+    url: 'https://jegy.parlament.hu/',
+    checkedAt: '2026-11-30T12:00:00Z',
+  })
+
+  it('trzy dni przed terminem, o 10:00 w strefie wyjazdu', () => {
+    const rows = computeReminders(
+      [card({ booking: booking('2026-12-20') })],
+      'Budapeszt',
+      'Europe/Budapest',
+      {},
+      new Date('2026-12-01T09:00:00Z'),
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.fireAt.toISOString()).toBe('2026-12-17T09:00:00.000Z') // 10:00 w Budapeszcie
+    expect(rows[0]?.body).toContain('bilety do 20 gru')
+    expect(rows[0]?.body).toContain('jegy.parlament.hu')
+  })
+
+  it('karta z dniem i godziną dostaje oba przypomnienia', () => {
+    const rows = computeReminders(
+      [card({ booking: booking('2026-12-20'), date: '2026-12-30', time: '15:30' })],
+      'Budapeszt',
+      'Europe/Budapest',
+      { sight: 60 },
+      new Date('2026-12-01T09:00:00Z'),
+    )
+    expect(rows).toHaveLength(2)
+    expect(new Set(rows.map((r) => r.cardId)).size).toBe(1)
+  })
+
+  it('bez terminu, po terminie, zarezerwowane i bez biletu — nic', () => {
+    const now = new Date('2026-12-01T09:00:00Z')
+    const args = ['Budapeszt', 'Europe/Budapest', {}, now] as const
+    expect(computeReminders([card({ booking: booking() })], ...args)).toEqual([])
+    expect(computeReminders([card({ booking: booking('2026-11-10') })], ...args)).toEqual([])
+    expect(
+      computeReminders([card({ booking: booking('2026-12-20'), status: 'booked' })], ...args),
+    ).toEqual([])
+    expect(computeReminders([card({})], ...args)).toEqual([])
+  })
+})

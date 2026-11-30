@@ -19,6 +19,7 @@ import {
   moveCardToDay,
   moveToIdeas,
   nextStart,
+  openingStale,
   placeLine,
   restoreCard,
   type Sky,
@@ -26,7 +27,15 @@ import {
   todayLocal,
   variantsByMain,
 } from '@planer/core'
-import { ArrowRightToLine, History, Lightbulb, Luggage, Plus, WandSparkles } from 'lucide-react'
+import {
+  ArrowRightToLine,
+  Clock3,
+  History,
+  Lightbulb,
+  Luggage,
+  Plus,
+  WandSparkles,
+} from 'lucide-react'
 import Link from 'next/link'
 import { Fragment, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AddButton } from '@/components/add-button'
@@ -383,6 +392,9 @@ export function TripList() {
                       <span className="text-2xs font-bold tabular-nums">{pastLegs}</span>
                     </button>
                   )}
+                  {/* Karty bez sprawdzonych godzin: czat sprawdza strony obiektów i zapisuje je
+                      na kartach (do zatwierdzenia), a potem etykieta liczy się już sama. */}
+                  <OpeningCheckButton date={day.date} cards={day.cards} />
                   {/* Są pomysły: czat dokłada je do dnia w wolne godziny (zmiany do zatwierdzenia). */}
                   {ideaCount > 0 && (
                     <button
@@ -725,5 +737,40 @@ function MoveSheet({
         </div>
       </section>
     </div>
+  )
+}
+
+/**
+ * „sprawdź godziny” przy dniu: pyta czat o karty tego dnia bez godzin otwarcia (albo ze starymi),
+ * najwyżej osiem — tyle bierze jedno wywołanie narzędzia. Każda karta to jedno wyszukiwanie w sieci,
+ * dlatego dzień po dniu, a nie cały wyjazd naraz.
+ */
+function OpeningCheckButton({ date, cards }: { date: string; cards: CardSnapshot[] }) {
+  const toCheck = cards
+    .filter(
+      (c) =>
+        (c.type === 'sight' || c.type === 'food') &&
+        !c.deletedAt &&
+        !c.skipped &&
+        !c.variantOf &&
+        (!c.opening || openingStale(c.opening)),
+    )
+    .slice(0, 8)
+  if (!toCheck.length) return null
+  const names = toCheck.map((c) => c.location?.name || c.title || 'bez tytułu')
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        askChat(
+          `sprawdź godziny otwarcia na ${formatDayHeader(date)} (${date}) dla: ${names.join(', ')}`,
+        )
+      }
+      aria-label={`sprawdź godziny otwarcia ${formatShortDate(date)}`}
+      title={`sprawdź godziny otwarcia (${toCheck.length} ${toCheck.length === 1 ? 'karta' : 'karty'}, tyle samo wyszukiwań)`}
+      className="press flex size-11 items-center justify-center text-muted hover:text-accent"
+    >
+      <Clock3 className="size-4" aria-hidden="true" />
+    </button>
   )
 }

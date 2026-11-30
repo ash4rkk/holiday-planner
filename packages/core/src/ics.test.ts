@@ -168,3 +168,85 @@ describe('timetree', () => {
     expect([...days.keys()]).toEqual(['2027-02-01', '2027-02-02'])
   })
 })
+
+describe('parseIcs — długie serie (BUGS.md #2)', () => {
+  it('seria codzienna sprzed lat ma wystąpienia w oknie importu', () => {
+    const r = parseIcs(
+      ics(
+        [
+          'BEGIN:VEVENT',
+          'UID:daily',
+          'SUMMARY:Lek',
+          'DTSTART;VALUE=DATE:20200101',
+          'DTEND;VALUE=DATE:20200102',
+          'RRULE:FREQ=DAILY',
+          'END:VEVENT',
+        ].join('\r\n'),
+      ),
+      WINDOW,
+    )
+    expect(r.events).toHaveLength(365)
+    expect(r.events[0]?.startDate).toBe('2027-01-01')
+    expect(r.events.at(-1)?.startDate).toBe('2027-12-31')
+    expect(r.truncated).toBe(false)
+  })
+
+  it('seria co godzinę w oknie: przycięta i oznaczona jako przycięta', () => {
+    const r = parseIcs(
+      ics(
+        [
+          'BEGIN:VEVENT',
+          'UID:hourly',
+          'SUMMARY:Ping',
+          'DTSTART:20270101T000000Z',
+          'DTEND:20270101T001000Z',
+          'RRULE:FREQ=HOURLY',
+          'END:VEVENT',
+        ].join('\r\n'),
+      ),
+      WINDOW,
+    )
+    expect(r.events.length).toBeLessThanOrEqual(1500)
+    expect(r.truncated).toBe(true)
+  })
+})
+
+describe('timetreeOccurrences — złe dane z API (BUGS.md #7)', () => {
+  it('wydarzenie z nieznaną strefą albo czasem poza zakresem nie psuje reszty kalendarza', () => {
+    const at = Date.UTC(2027, 4, 10, 8, 0)
+    const { events } = timetreeOccurrences(
+      [
+        { id: 'ok', title: 'Dentysta', start_at: at, end_at: at + 3_600_000 },
+        { id: 'tz', title: 'Zła strefa', start_at: at, end_at: at, start_timezone: 'Nie/Istnieje' },
+        { id: 'big', title: 'Poza zakresem', start_at: 1e20, all_day: true },
+      ],
+      WINDOW,
+    )
+    expect(events.map((e) => e.title)).toEqual(['Dentysta'])
+  })
+})
+
+describe('parseIcs — rok krótszy niż 4 cyfry (BUGS.md #16)', () => {
+  it('wydarzenie z rokiem 0202 nie wywraca importu', () => {
+    const r = parseIcs(
+      ics(
+        [
+          'BEGIN:VEVENT',
+          'UID:typo',
+          'SUMMARY:Literówka',
+          'DTSTART;VALUE=DATE:02020510',
+          'DTEND;VALUE=DATE:02020511',
+          'END:VEVENT',
+          'BEGIN:VEVENT',
+          'UID:ok',
+          'SUMMARY:Urodziny',
+          'DTSTART;VALUE=DATE:20270510',
+          'DTEND;VALUE=DATE:20270511',
+          'END:VEVENT',
+        ].join('\r\n'),
+      ),
+      WINDOW,
+    )
+    expect(r.events.map((e) => e.title)).toEqual(['Urodziny'])
+  })
+})

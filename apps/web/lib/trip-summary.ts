@@ -15,6 +15,8 @@ import { loadTripDoc } from '@/lib/ai/trip-data'
 export type TripSummary = {
   /** Suma kwot wszystkich kart w PLN; `main` w walucie głównej (gdy inna niż PLN i znamy kurs). */
   pln: number
+  /** Górna granica, gdy któraś kwota jest widełkami. */
+  plnMax?: number
   main?: Amount
   /** Czy jakakolwiek karta ma kwotę — bez tego pokazujemy „0 zł”, a nie wykres. */
   any: boolean
@@ -45,6 +47,7 @@ export async function tripSummary(trip: Trip, today: string): Promise<TripSummar
   const perDay = spendingByDay(live, rate, today, tripDays)
   return {
     pln: t.pln,
+    plnMax: t.plnMax,
     main: t.main,
     any: live.some((c) => c.amounts?.length),
     days: tripDays.map((date, i) => ({ date, pln: perDay[i] ?? 0 })),

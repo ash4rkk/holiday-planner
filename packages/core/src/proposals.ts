@@ -1,5 +1,7 @@
 import type * as Y from 'yjs'
-import { withoutAmounts } from './amounts'
+import { type Amount, formatAmount, withoutAmounts } from './amounts'
+import { attachmentsOf, readAttachments } from './attachments'
+import { type Booking, parseBooking } from './booking'
 import {
   CARD_TYPES,
   type CardLocation,
@@ -9,7 +11,16 @@ import {
   type EditableCardFields,
 } from './cards'
 import { isIsoDate, isIsoTime } from './dates'
-import { appendCardText, updateCard } from './trip-doc'
+import { type OpeningHours, parseOpening } from './opening'
+import {
+  appendCardText,
+  cardsOf,
+  contentOf,
+  fragmentLines,
+  readCards,
+  trashCard,
+  updateCard,
+} from './trip-doc'
 
 // Karty proponowane przez AI w czacie. Model nic nie zmienia sam: propozycja trafia do okienka
 // czatu, a kartę tworzy dopiero zatwierdzenie w przeglądarce.
@@ -29,7 +40,8 @@ export type CardProposal = {
   /** Pełny adres (ulica, miasto) — trafia do pola adresu karty i do geokodowania. */
   address?: string
   location?: CardLocation
-  amount?: { value: number; currency: string }
+  /** Kwota, ewentualnie widełkami (`max`) — ceny wstępu zna się często z grubsza. */
+  amount?: Amount
   /** 1–2 zdania o miejscu: czym jest i dlaczego warto. */
   description?: string
   /** Praktyczne uwagi (wejście, kolejki, ubiór) — osobno od opisu. */
@@ -56,6 +68,23 @@ export function safeUrl(value: unknown): string | undefined {
 const text = (value: unknown, max: number) =>
   typeof value === 'string' ? withoutAmounts(value).trim().slice(0, max) : ''
 
+/** Kwota z dolnej i (opcjonalnie) górnej granicy; równe albo odwrócone granice to zwykła kwota. */
+function amountOf(value: number, upper: number, currency: string): Amount {
+  const low = round2(value)
+  const high = Number.isFinite(upper) && upper > 0 ? round2(upper) : undefined
+  if (high === undefined || high === low) return { value: low, currency }
+  return { value: Math.min(low, high), currency, max: Math.max(low, high) }
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+/** Kwota jako składnia karty: `/+3000-4000 HUF` (złotówki bez kodu waluty). */
+export function amountSyntax(a: Amount): string {
+  const num = (n: number) => String(n).replace('.', ',')
+  const range = a.max !== undefined && a.max > a.value ? `-${num(a.max)}` : ''
+  return `/+${num(a.value)}${range}${a.currency === 'PLN' ? '' : ` ${a.currency}`}`
+}
+
 const MAX_PROPOSALS = 8
 
 /**
@@ -76,6 +105,7 @@ export function normalizeProposals(
     const type = CARD_TYPES.find((t) => t === c.type) ?? 'note'
     const duration = Number(c.duration_min)
     const value = Number(c.amount)
+    const upper = Number(c.amount_max)
     const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : 'PLN'
     const place = typeof c.place === 'string' ? c.place.trim().slice(0, 200) : ''
     const destinationName =
@@ -101,9 +131,7 @@ export function normalizeProposals(
         ...(place && { place }),
         ...(destinationName && { destinationName }),
         ...(value > 0 &&
-          /^[A-Z]{3}$/.test(currency) && {
-            amount: { value: Math.round(value * 100) / 100, currency },
-          }),
+          /^[A-Z]{3}$/.test(currency) && { amount: amountOf(value, upper, currency) }),
         ...(address && { address }),
         ...(description && { description }),
         ...(notes && { notes }),
@@ -138,9 +166,7 @@ export function matchingCard(p: CardProposal, cards: CardSnapshot[]): CardSnapsh
  * Treść karty: tytuł, opis miejsca, osobno praktyczne uwagi, link do biletów i kwota w składni /+.
  */
 export function proposalText(p: CardProposal): string {
-  const amount =
-    p.amount &&
-    `/+${String(p.amount.value).replace('.', ',')}${p.amount.currency === 'PLN' ? '' : ` ${p.amount.currency}`}`
+  const amount = p.amount && amountSyntax(p.amount)
   return [
     p.title,
     p.description,
@@ -192,6 +218,16 @@ export type CardChange = {
   location?: CardLocation
   /** Dopisek na końcu treści karty (np. link do biletów). */
   appendText?: string
+  /** Kwota do dopisania (karta jeszcze żadnej nie ma); może być widełkami. */
+  amount?: Amount
+  /** Zdjęcie z dnia: karta wraca do pomysłów (bez daty i godziny). */
+  toIdeas?: boolean
+  /** Pominięcie: zostaje w dniu, ale przekreślona i bez sum ani dojazdów. */
+  skip?: boolean
+  /** Godziny otwarcia sprawdzone w sieci. */
+  opening?: OpeningHours
+  /** Bilet albo rezerwacja: czy trzeba, gdzie i do kiedy. */
+  booking?: Booking
 }
 
 const MAX_CHANGES = 8
@@ -210,15 +246,27 @@ export function normalizeChanges(
   const raw = (input as { changes?: unknown } | null)?.changes
   if (!Array.isArray(raw)) return []
   const live = new Set(cards.filter((c) => !c.deletedAt).map((c) => c.id))
+  // Karta, która ma już kwotę w treści: drugiej nie dopisujemy, bo sumy liczyłyby obie.
+  const withAmount = new Set(cards.filter((c) => c.amounts?.length).map((c) => c.id))
   return raw.slice(0, MAX_CHANGES).flatMap((item): CardChange[] => {
     const c = (item ?? {}) as Record<string, unknown>
     const cardId = typeof c.card_id === 'string' ? c.card_id.replace(/^card:/, '') : ''
     if (!live.has(cardId)) return []
     const duration = Number(c.duration_min)
-    const status = typeof c.status === 'string' ? STATUS_INPUT[c.status] : undefined
+    // Własne klucze: „toString” czy „constructor” dałyby funkcję z Object.prototype jako status.
+    const status =
+      typeof c.status === 'string' && Object.hasOwn(STATUS_INPUT, c.status)
+        ? STATUS_INPUT[c.status]
+        : undefined
     const place = typeof c.place === 'string' ? c.place.trim().slice(0, 200) : ''
     const address = typeof c.address === 'string' ? c.address.trim().slice(0, 300) : ''
     const appendText = text(c.append_text, 1000)
+    const value = Number(c.amount)
+    const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : 'PLN'
+    const amount =
+      value > 0 && /^[A-Z]{3}$/.test(currency) && !withAmount.has(cardId)
+        ? amountOf(value, Number(c.amount_max), currency)
+        : undefined
     const change: CardChange = {
       cardId,
       ...(typeof c.reason === 'string' &&
@@ -230,22 +278,152 @@ export function normalizeChanges(
       ...(place && { place }),
       ...(address && { address }),
       ...(appendText && { appendText }),
+      ...(amount && { amount }),
+      ...(c.to_ideas === true && { toIdeas: true }),
+      ...(c.skip === true && { skip: true }),
     }
     const fields = Object.keys(change).filter((k) => k !== 'cardId' && k !== 'reason')
     return fields.length ? [change] : []
   })
 }
 
-/** Stosuje zatwierdzoną zmianę do dokumentu (w przeglądarce, po „zastosuj”). */
-export function applyCardChange(doc: Y.Doc, change: CardChange) {
+const MAX_CHECKS = 8
+
+/**
+ * Wejście narzędzia `propose_place_check` → zmiany kart: godziny otwarcia i rezerwacja z tej samej
+ * oficjalnej strony. Tylko istniejące karty i tylko to, co dało się odczytać („zwykle 10–18” od
+ * modelu nie jest godzinami otwarcia). Gdy bilet jest potrzebny, a karta nie jest zarezerwowana, od
+ * razu proponujemy status „do rezerwacji” — osoba widzi to w jednej zmianie.
+ */
+export function normalizePlaceChecks(
+  input: unknown,
+  cards: CardSnapshot[],
+  now = new Date(),
+): CardChange[] {
+  const raw = (input as { cards?: unknown } | null)?.cards
+  if (!Array.isArray(raw)) return []
+  const live = new Map(cards.filter((c) => !c.deletedAt).map((c) => [c.id, c]))
+  return raw.slice(0, MAX_CHECKS).flatMap((item): CardChange[] => {
+    const c = (item ?? {}) as Record<string, unknown>
+    const cardId = typeof c.card_id === 'string' ? c.card_id.replace(/^card:/, '') : ''
+    const card = live.get(cardId)
+    if (!card) return []
+    const opening = parseOpening(c, now)
+    const booking = parseBooking(c, now)
+    if (!opening && !booking) return []
+    const reason = [opening && 'godziny otwarcia', booking && 'rezerwacja']
+      .filter(Boolean)
+      .join(' i ')
+    return [
+      {
+        cardId,
+        ...(opening && { opening }),
+        ...(booking && { booking }),
+        ...(booking?.required && card.status !== 'booked' && { status: 'missing' as const }),
+        reason: `${reason} ze strony obiektu`,
+      },
+    ]
+  })
+}
+
+/**
+ * Stosuje zatwierdzoną zmianę do dokumentu (w przeglądarce, po „zastosuj”). `false` = nic nie
+ * zapisano (nie ma karty albo treść jest innego typu) — wtedy czat musi powiedzieć prawdę zamiast
+ * „zastosowano”. Miejsce karty podmieniamy zachowawczo: link do Map i współrzędne zostają, gdy
+ * zmiana ich nie przyniosła.
+ */
+export function applyCardChange(
+  doc: Y.Doc,
+  change: CardChange,
+  cards: CardSnapshot[] = [],
+): boolean {
   const patch: Partial<EditableCardFields> = {}
   if (change.date) patch.date = change.date
   if (change.time) patch.time = change.time
   if (change.durationMin) patch.durationMin = change.durationMin
   if (change.status !== undefined) patch.status = change.status ?? undefined
-  if (change.location) patch.location = change.location
+  if (change.location) {
+    const before = cards.find((c) => c.id === change.cardId)?.location
+    // Ta sama nazwa (AI dopisało tylko adres): link do Map i współrzędne karty zostają. Inne
+    // miejsce: bierzemy je w całości, bo stare współrzędne wskazywałyby nie to, co nazwa.
+    const same = before && plain(before.name) === plain(change.location.name)
+    patch.location = same
+      ? {
+          ...(before.mapsUrl && { mapsUrl: before.mapsUrl }),
+          ...(before.lat !== undefined && { lat: before.lat, lng: before.lng }),
+          ...change.location,
+        }
+      : change.location
+  }
+  if (change.toIdeas) {
+    patch.date = undefined
+    patch.time = undefined
+    patch.endDate = undefined
+    patch.endTime = undefined
+  }
+  if (change.skip) patch.skipped = true
+  if (change.opening) patch.opening = change.opening
+  if (change.booking) patch.booking = change.booking
+  const appended = [change.appendText, change.amount && amountSyntax(change.amount)]
+    .filter(Boolean)
+    .join('\n')
+  let ok = true
   doc.transact(() => {
-    if (Object.keys(patch).length) updateCard(doc, change.cardId, patch)
-    if (change.appendText) appendCardText(doc, change.cardId, change.appendText)
+    if (Object.keys(patch).length) ok = updateCard(doc, change.cardId, patch) && ok
+    if (appended) ok = appendCardText(doc, change.cardId, appended) && ok
   })
+  return ok
+}
+
+// ---------- duplikaty kart ----------
+
+/**
+ * Druga karta o tym samym tytule albo miejscu (ogonki i wielkość liter się nie liczą). Zdarza się,
+ * gdy to samo miejsce przyjdzie dwa razy z Map Google: jedna karta ma opis i godziny, druga stoi
+ * w planie pusta.
+ */
+export function duplicateOf(card: CardSnapshot, cards: CardSnapshot[]): CardSnapshot | undefined {
+  const title = plain(card.title)
+  const place = plain(card.location?.name ?? '')
+  return cards.find(
+    (c) =>
+      c.id !== card.id &&
+      !c.deletedAt &&
+      !c.variantOf &&
+      ((title !== '' && plain(c.title) === title) ||
+        (place !== '' && plain(c.location?.name ?? '') === place)),
+  )
+}
+
+/**
+ * Scala `drop` w `keep`: dopisuje linie treści, których w `keep` nie ma, uzupełnia puste pola
+ * (miejsce, godziny otwarcia, status, czas trwania), przenosi załączniki, a `drop` idzie do kosza.
+ * Planu nie rusza — dzień i godzina zostają te z karty, która zostaje.
+ */
+export function mergeCards(doc: Y.Doc, keepId: string, dropId: string, now = new Date()): boolean {
+  const cards = readCards(doc)
+  const keep = cards.find((c) => c.id === keepId)
+  const drop = cards.find((c) => c.id === dropId)
+  if (!keep || !drop || keepId === dropId) return false
+  const map = cardsOf(doc)
+  const keepLines = fragmentLines(contentOf(map.get(keepId) as Y.Map<unknown>)).map((l) => plain(l))
+  const extra = fragmentLines(contentOf(map.get(dropId) as Y.Map<unknown>))
+    .slice(1) // tytuł drugiej karty nie jest treścią
+    .filter((line) => line.trim() && !keepLines.includes(plain(line)))
+  doc.transact(() => {
+    const patch: Partial<EditableCardFields> = {}
+    if (!keep.location?.name && drop.location?.name) patch.location = drop.location
+    if (!keep.opening && drop.opening) patch.opening = drop.opening
+    if (!keep.status && drop.status) patch.status = drop.status
+    if (!keep.durationMin && drop.durationMin) patch.durationMin = drop.durationMin
+    if (Object.keys(patch).length) updateCard(doc, keepId, patch, now)
+    if (extra.length) appendCardText(doc, keepId, extra.join('\n'), now)
+    for (const file of readAttachments(doc)) {
+      if (file.cardId !== dropId) continue
+      const entry = attachmentsOf(doc).get(file.id)
+      entry?.set('cardId', keepId)
+    }
+    trashCard(doc, dropId, now)
+  })
+  return true
 }

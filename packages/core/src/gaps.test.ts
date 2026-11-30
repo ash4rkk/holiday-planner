@@ -304,3 +304,36 @@ describe('legIsPast', () => {
     expect(legIsPast({}, date, at('23:00'), cards)).toBe(false)
   })
 })
+
+describe('shiftClock — więcej niż doba wstecz (BUGS.md #10)', () => {
+  it('daje poprawne HH:MM zamiast ujemnych godzin', () => {
+    expect(shiftClock('10:00', -1500)).toBe('09:00')
+    expect(shiftClock('00:30', -3000)).toBe('22:30')
+    expect(shiftClock('23:00', 3000)).toBe('01:00')
+  })
+})
+
+describe('dayGaps — ułamkowy czas trwania z dokumentu (BUGS.md #14)', () => {
+  it('leaveAt to pełne HH:MM', () => {
+    const base = { deletedAt: undefined, attachmentIds: [], pinned: false, amounts: [] }
+    const card = (id: string, time: string, durationMin?: number) =>
+      ({
+        ...base,
+        id,
+        type: 'sight',
+        date: '2027-07-14',
+        time,
+        durationMin,
+        title: id,
+        preview: '',
+        x: 0,
+        y: 0,
+        w: 260,
+        h: 160,
+        createdAt: '2027-01-01T00:00:00Z',
+        updatedAt: '2027-01-01T00:00:00Z',
+      }) as CardSnapshot
+    const [gap] = dayGaps([card('a', '10:00', 30.5), card('b', '12:00')])
+    expect(gap?.leaveAt).toBe('10:31')
+  })
+})

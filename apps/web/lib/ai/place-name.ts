@@ -2,7 +2,7 @@ import 'server-only'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { z } from 'zod'
 import { budgetAllows, recordUsage, WORST_CASE } from '@/lib/ai/budget'
-import { AI_MODEL, aiConfigured, anthropic, fallback } from '@/lib/ai/client'
+import { AI_MODEL_SMALL, aiConfigured, anthropic, fallback } from '@/lib/ai/client'
 import { memoCache } from '@/lib/memo-cache'
 
 // Mapy Google po polsku udostępniają przetłumaczone nazwy („Baszta Rybacka”, „Zamek Królewski
@@ -35,11 +35,11 @@ export async function originalPlaceQuery(
     .slice(0, 500)
   try {
     const query = await cache(text.toLowerCase(), async () => {
-      if (!(await budgetAllows(WORST_CASE.place))) throw new Error('limit AI')
+      if (!(await budgetAllows(WORST_CASE.place, AI_MODEL_SMALL))) throw new Error('limit AI')
       // Strumień: po przekroczeniu czasu zostaje usage tego, co przyszło (też kosztuje).
       const stream = anthropic().beta.messages.stream(
         {
-          model: AI_MODEL,
+          model: AI_MODEL_SMALL,
           max_tokens: 1000,
           ...fallback(),
           output_config: { effort: 'low', format: betaZodOutputFormat(Answer) },

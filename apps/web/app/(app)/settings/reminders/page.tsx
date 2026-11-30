@@ -1,11 +1,16 @@
 import { CARD_TYPE_LABELS, CARD_TYPES, type CardType, MAX_PACKING_DAYS } from '@planer/core'
-import { getBriefingSettings, getPackingDays, getReminderDefaults } from '@planer/core/settings'
+import {
+  getAiPushEnabled,
+  getBriefingSettings,
+  getPackingDays,
+  getReminderDefaults,
+} from '@planer/core/settings'
 import { connection } from 'next/server'
 import { SETTINGS_BACK } from '@/components/settings/settings-row'
 import { TopBar } from '@/components/top-bar'
 import { buttonClass, inputClass } from '@/components/ui'
 import { formatLead } from '@/lib/format-remind'
-import { saveBriefing, savePackingDays, saveReminderDefaults } from '../actions'
+import { saveAiPush, saveBriefing, savePackingDays, saveReminderDefaults } from '../actions'
 
 // Ustawienia czytają bazę przy każdym wejściu — wejście może chwilę poczekać (bez szkieletu).
 export const instant = false
@@ -16,10 +21,11 @@ const OPTIONS = [0, 15, 30, 60, 120, 180, 360, 720, 1440]
 
 export default async function RemindersPage() {
   await connection()
-  const [defaults, briefing, packingDays] = await Promise.all([
+  const [defaults, briefing, packingDays, aiPush] = await Promise.all([
     getReminderDefaults(),
     getBriefingSettings(),
     getPackingDays(),
+    getAiPushEnabled(),
   ])
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-1">
@@ -83,6 +89,24 @@ export default async function RemindersPage() {
               </option>
             ))}
           </select>
+        </label>
+        <button type="submit" className={buttonClass('primary')}>
+          zapisz
+        </button>
+      </form>
+      <form action={saveAiPush} className="island mt-1 flex flex-col gap-3 p-4 text-sm">
+        <p className="font-bold">gotowa odpowiedź AI</p>
+        <p className="text-xs text-subtle">
+          odpowiedź czatu liczy się dalej po jego zamknięciu — push mówi, że jest już gotowa
+        </p>
+        <label className="flex min-h-11 items-center gap-3">
+          <input
+            type="checkbox"
+            name="enabled"
+            defaultChecked={aiPush}
+            className="size-5 accent-(--accent)"
+          />
+          powiadamiaj o gotowej odpowiedzi
         </label>
         <button type="submit" className={buttonClass('primary')}>
           zapisz

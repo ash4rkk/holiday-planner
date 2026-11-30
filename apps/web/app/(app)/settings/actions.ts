@@ -2,7 +2,12 @@
 
 import { CARD_TYPES, type CardType } from '@planer/core'
 import type { ReminderDefaults } from '@planer/core/reminders'
-import { setBriefingSettings, setPackingDays, setReminderDefaults } from '@planer/core/settings'
+import {
+  setAiPushEnabled,
+  setBriefingSettings,
+  setPackingDays,
+  setReminderDefaults,
+} from '@planer/core/settings'
 import { revalidatePath } from 'next/cache'
 import { getCurrentUser } from '@/lib/auth/user'
 import { recomputeAllReminders, revokeFamilyLinkByToken } from '@/lib/settings-data'
@@ -29,6 +34,12 @@ export async function saveBriefing(form: FormData) {
     enabled: form.get('enabled') === 'on',
     time: String(form.get('time') ?? ''),
   })
+  revalidatePath('/settings', 'layout')
+}
+
+export async function saveAiPush(form: FormData) {
+  await getCurrentUser()
+  await setAiPushEnabled(form.get('enabled') === 'on')
   revalidatePath('/settings', 'layout')
 }
 

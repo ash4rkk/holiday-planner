@@ -23,11 +23,11 @@ if (rawBudget?.trim() && parseBudgetPln(rawBudget, -1) < 0)
  * jeszcze zostało, więc limit nie przekracza się o całe wywołanie.
  */
 export const WORST_CASE = {
-  /** Jedna runda czatu: historia z kartami, max_tokens 16000, 3 wyszukiwania. */
+  /** Jedna runda czatu: historia z kartami, max_tokens 16000, 8 wyszukiwań (godziny otwarcia). */
   chatRound: {
     input_tokens: 30_000,
     output_tokens: 16_000,
-    server_tool_use: { web_search_requests: 3 },
+    server_tool_use: { web_search_requests: 8 },
   },
   /** Import pliku: zdjęcie albo PDF kilku stron, max_tokens 16000. */
   import: { input_tokens: 30_000, output_tokens: 16_000 },
@@ -54,6 +54,30 @@ export async function spentThisMonthPln(): Promise<number> {
     .from(aiUsage)
     .where(and(gte(aiUsage.createdAt, monthStart())))
   return Number(row?.total ?? 0)
+}
+
+/** Wydatki miesiąca po rodzaju wywołania — bez tego nie wiadomo, co zjada limit. */
+export async function spentByKindThisMonth(): Promise<
+  { kind: string; pln: number; calls: number; cacheRead: number }[]
+> {
+  const rows = await getDb()
+    .select({
+      kind: aiUsage.kind,
+      pln: sql<number>`coalesce(sum(${aiUsage.costPln}), 0)`,
+      calls: sql<number>`count(*)::int`,
+      cacheRead: sql<number>`coalesce(sum(${aiUsage.cacheReadTokens}), 0)::bigint`,
+    })
+    .from(aiUsage)
+    .where(gte(aiUsage.createdAt, monthStart()))
+    .groupBy(aiUsage.kind)
+  return rows
+    .map((r) => ({
+      kind: r.kind,
+      pln: Number(r.pln),
+      calls: Number(r.calls),
+      cacheRead: Number(r.cacheRead),
+    }))
+    .sort((a, b) => b.pln - a.pln)
 }
 
 export async function budgetLeftPln(): Promise<number> {

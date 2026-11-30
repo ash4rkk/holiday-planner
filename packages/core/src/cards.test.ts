@@ -52,3 +52,13 @@ describe('arrivalFromText', () => {
     expect(arrivalFromText(text)).toBe(want)
   })
 })
+
+describe('arrivalFromText — daty z kropkami (BUGS.md #27)', () => {
+  it.each([
+    ['Ważny: 14.07–15.07\nGodziny: 08:54 → 19:49', '19:49'],
+    ['Data: 14.07.2027–15.07.2027, przyjazd 19.49', '19:49'],
+    ['Termin 03.08-05.08, przylot: 22:10', '22:10'],
+  ])('%s', (text, want) => {
+    expect(arrivalFromText(text)).toBe(want)
+  })
+})

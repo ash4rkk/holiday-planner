@@ -48,8 +48,23 @@ export async function dueReminders(now = new Date()) {
     )
 }
 
-export async function markReminderSent(r: { tripId: string; cardId: string; fireAt: Date }) {
-  await getDb()
+/**
+ * Zajmuje przypomnienie do wysyłki; true tylko dla procesu, który oznaczył je pierwszy. Atomowe
+ * (warunek `sent_at is null` w tym samym UPDATE) — dwa workery naraz (stary proces po restarcie,
+ * nakładka przy wdrożeniu) nie wyślą tego samego dwa razy.
+ */
+export async function markReminderSent(r: {
+  tripId: string
+  cardId: string
+  fireAt: Date
+}): Promise<boolean> {
+  const rows = await claimReminderQuery(r)
+  return rows.length > 0
+}
+
+/** Zapytanie zajęcia przypomnienia (osobno, żeby test sprawdził jego warunek). */
+export function claimReminderQuery(r: { tripId: string; cardId: string; fireAt: Date }) {
+  return getDb()
     .update(reminders)
     .set({ sentAt: new Date() })
     .where(
@@ -57,8 +72,10 @@ export async function markReminderSent(r: { tripId: string; cardId: string; fire
         eq(reminders.tripId, r.tripId),
         eq(reminders.cardId, r.cardId),
         eq(reminders.fireAt, r.fireAt),
+        isNull(reminders.sentAt),
       ),
     )
+    .returning({ cardId: reminders.cardId })
 }
 
 /** Ponowienie po nieudanej wysyłce: przypomnienie wraca do kolejki (w oknie 2 h od terminu). */

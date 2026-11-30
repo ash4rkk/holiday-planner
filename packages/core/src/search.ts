@@ -3,6 +3,7 @@ import { formatAmount } from './amounts'
 import { attachmentsOf } from './attachments'
 import type { CardSnapshot } from './cards'
 import { cardsOf, contentOf, fragmentLines, readCards } from './trip-doc'
+import { yMapValues } from './ymap'
 
 // Wyszukiwarka kart wyjazdu: działa na dokumencie Yjs (także offline), bez ogonków i wielkości liter.
 
@@ -99,7 +100,7 @@ export function searchCards(doc: Y.Doc, query: string): SearchHit[] {
   const tokens = searchTokens(query)
   if (!tokens.length) return []
   const files = new Map<string, string[]>()
-  for (const meta of attachmentsOf(doc).values()) {
+  for (const meta of yMapValues(attachmentsOf(doc))) {
     const cardId = meta.get('cardId') as string | undefined
     const name = meta.get('name') as string | undefined
     if (cardId && name) files.set(cardId, [...(files.get(cardId) ?? []), name])

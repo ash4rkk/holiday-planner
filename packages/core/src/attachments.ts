@@ -1,4 +1,5 @@
 import * as Y from 'yjs'
+import { yMapEntries } from './ymap'
 
 // Załączniki w dokumencie wyjazdu: attachments: Y.Map<attachmentId, Y.Map{ cardId, name, mime, size, createdAt }>.
 // Osobna mapa (zamiast listy w karcie), żeby dwie osoby dodające pliki naraz nie nadpisały sobie zmian.
@@ -29,8 +30,20 @@ export function detachFile(doc: Y.Doc, id: string) {
 }
 
 export function readAttachments(doc: Y.Doc): AttachmentMeta[] {
-  return [...attachmentsOf(doc).entries()]
-    .map(([id, m]) => ({ id, ...(m.toJSON() as Omit<AttachmentMeta, 'id'>) }))
+  return yMapEntries(attachmentsOf(doc))
+    .map(([id, m]) => {
+      const raw = m.toJSON() as Record<string, unknown>
+      // Pola od klienta: nie-napis w createdAt wywracał sortowanie (eksport, czat, bilety).
+      const text = (v: unknown) => (typeof v === 'string' ? v : '')
+      return {
+        id,
+        cardId: text(raw.cardId),
+        name: text(raw.name),
+        mime: text(raw.mime),
+        size: typeof raw.size === 'number' ? raw.size : 0,
+        createdAt: text(raw.createdAt),
+      }
+    })
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
 }
 

@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { attachFile, readAttachments } from './attachments'
 import type { CardSnapshot } from './cards'
 import {
   applyCardChange,
   type CardChange,
   type CardProposal,
+  duplicateOf,
   matchingCard,
+  mergeCards,
   normalizeChanges,
+  normalizePlaceChecks,
   normalizeProposals,
   proposalsSummary,
   proposalText,
 } from './proposals'
-import { createCard, readCards } from './trip-doc'
+import { createCard, readCards, undoable } from './trip-doc'
 
 describe('normalizeProposals', () => {
   it('przepuszcza poprawne pola', () => {
@@ -230,5 +234,220 @@ describe('normalizeProposals: transport', () => {
       trip,
     )
     expect(bad?.endTime).toBeUndefined()
+  })
+})
+
+describe('normalizeChanges — status spoza listy (BUGS.md #9)', () => {
+  it('„toString” i „constructor” nie dają funkcji z Object.prototype jako statusu', () => {
+    const doc = new Y.Doc()
+    const id = createCard(doc, { type: 'sight', date: '2027-07-14' }, new Date(), 'Pena')
+    const changes = normalizeChanges(
+      {
+        changes: [
+          { card_id: id, status: 'toString' },
+          { card_id: id, status: 'constructor', time: '10:00' },
+        ],
+      },
+      readCards(doc),
+    )
+    expect(changes).toEqual([{ cardId: id, time: '10:00' }])
+  })
+})
+
+describe('zmiany: kwota, do pomysłów, pominięcie', () => {
+  const docWith = (text: string, fields: Parameters<typeof createCard>[1]) => {
+    const doc = new Y.Doc()
+    const id = createCard(doc, fields, new Date(), text)
+    return { doc, id }
+  }
+
+  it('kwota z widełek trafia do treści karty jako składnia /+', () => {
+    const { doc, id } = docWith('Parlament', { type: 'sight', date: '2027-07-14' })
+    const changes = normalizeChanges(
+      { changes: [{ card_id: id, amount: 3000, amount_max: 4000, currency: 'huf' }] },
+      readCards(doc),
+      { startDate: '2027-07-14', endDate: '2027-07-20' },
+    )
+    expect(changes[0]?.amount).toEqual({ value: 3000, currency: 'HUF', max: 4000 })
+    expect(applyCardChange(doc, changes[0] as CardChange, readCards(doc))).toBe(true)
+    expect(readCards(doc)[0]?.amounts).toEqual([{ value: 3000, currency: 'HUF', max: 4000 }])
+  })
+
+  it('karta, która ma już kwotę, drugiej nie dostaje', () => {
+    const { doc, id } = docWith('Bilety /+120', { type: 'sight', date: '2027-07-14' })
+    const changes = normalizeChanges(
+      { changes: [{ card_id: id, amount: 300 }] },
+      readCards(doc),
+      {},
+    )
+    expect(changes).toEqual([])
+  })
+
+  it('do pomysłów zdejmuje datę i godzinę, pominięcie przekreśla', () => {
+    const { doc, id } = docWith('Targ', { type: 'food', date: '2027-07-14', time: '12:00' })
+    const [toIdeas] = normalizeChanges(
+      { changes: [{ card_id: id, reason: 'nie zdążycie', to_ideas: true }] },
+      readCards(doc),
+      {},
+    )
+    applyCardChange(doc, toIdeas as CardChange, readCards(doc))
+    expect(readCards(doc)[0]?.date).toBeUndefined()
+    expect(readCards(doc)[0]?.time).toBeUndefined()
+
+    const [skip] = normalizeChanges({ changes: [{ card_id: id, skip: true }] }, readCards(doc), {})
+    applyCardChange(doc, skip as CardChange, readCards(doc))
+    expect(readCards(doc)[0]?.skipped).toBe(true)
+  })
+
+  it('to samo miejsce z adresem zachowuje link do Map i współrzędne', () => {
+    const { doc, id } = docWith('Baszta', {
+      type: 'sight',
+      location: { name: 'Baszta Rybacka', lat: 47.5, lng: 19.03, mapsUrl: 'https://maps.example' },
+    })
+    applyCardChange(
+      doc,
+      { cardId: id, location: { name: 'Baszta Rybacka', address: 'Szentháromság tér' } },
+      readCards(doc),
+    )
+    expect(readCards(doc)[0]?.location).toEqual({
+      name: 'Baszta Rybacka',
+      address: 'Szentháromság tér',
+      lat: 47.5,
+      lng: 19.03,
+      mapsUrl: 'https://maps.example',
+    })
+  })
+
+  it('inne miejsce podmienia się w całości (stare współrzędne nie zostają)', () => {
+    const { doc, id } = docWith('Kolacja', {
+      type: 'food',
+      location: { name: 'Stara knajpa', lat: 47.5, lng: 19.03, mapsUrl: 'https://maps.example' },
+    })
+    applyCardChange(
+      doc,
+      { cardId: id, location: { name: 'Nowa knajpa', lat: 47.51, lng: 19.05 } },
+      readCards(doc),
+    )
+    expect(readCards(doc)[0]?.location).toEqual({ name: 'Nowa knajpa', lat: 47.51, lng: 19.05 })
+  })
+
+  it('zmiana karty, której nie ma w dokumencie, mówi, że nic nie zapisała', () => {
+    const doc = new Y.Doc()
+    expect(applyCardChange(doc, { cardId: 'nieistnieje', appendText: 'x' }, [])).toBe(false)
+  })
+})
+
+describe('normalizePlaceChecks', () => {
+  it('zapisuje godziny tylko dla istniejących kart i tylko czytelne', () => {
+    const doc = new Y.Doc()
+    const id = createCard(doc, { type: 'sight', date: '2027-07-14' }, new Date(), 'Muzeum')
+    const changes = normalizePlaceChecks(
+      {
+        cards: [
+          {
+            card_id: `card:${id}`,
+            week: ['', '10:00-18:00', '10:00-18:00', '10:00-18:00', '10:00-18:00', '', ''],
+            exceptions: [],
+            note: '',
+            source: 'https://muzeum.example',
+          },
+          { card_id: 'obca', week: ['10:00-18:00'], exceptions: [] },
+          { card_id: id, week: ['zwykle rano'], exceptions: [] },
+        ],
+      },
+      readCards(doc),
+    )
+    expect(changes).toHaveLength(1)
+    expect(changes[0]?.cardId).toBe(id)
+    expect(changes[0]?.opening?.source).toBe('https://muzeum.example')
+    // Bez odpowiedzi o bilecie zmiana dotyczy tylko godzin.
+    expect(changes[0]?.booking).toBeUndefined()
+    expect(changes[0]?.status).toBeUndefined()
+  })
+})
+
+describe('duplikaty kart', () => {
+  it('znajduje drugą kartę o tym samym tytule albo miejscu', () => {
+    const doc = new Y.Doc()
+    const planned = createCard(doc, { type: 'sight', date: '2026-12-27' }, new Date(), 'Zamek')
+    const idea = createCard(doc, { type: 'sight' }, new Date(), 'zamek')
+    const other = createCard(doc, { type: 'food' }, new Date(), 'Knajpa')
+    const cards = readCards(doc)
+    const byId = new Map(cards.map((c) => [c.id, c]))
+    expect(duplicateOf(byId.get(planned) as CardSnapshot, cards)?.id).toBe(idea)
+    expect(duplicateOf(byId.get(other) as CardSnapshot, cards)).toBeUndefined()
+  })
+
+  it('scalanie dokłada treść i puste pola, przenosi plik, a drugą kartę wyrzuca', () => {
+    const doc = new Y.Doc()
+    const keep = createCard(
+      doc,
+      { type: 'sight', date: '2026-12-27', time: '10:30' },
+      new Date(),
+      'Zamek',
+    )
+    const drop = createCard(
+      doc,
+      {
+        type: 'sight',
+        location: { name: 'Budavári Palota', lat: 47.49, lng: 19.04 },
+        status: 'missing',
+      },
+      new Date(),
+      'Zamek\nDawna rezydencja królów.\nDziedzińce za darmo.',
+    )
+    attachFile(doc, {
+      id: 'plik1',
+      cardId: drop,
+      name: 'bilet.pdf',
+      mime: 'application/pdf',
+      size: 10,
+      createdAt: new Date().toISOString(),
+    } as never)
+
+    expect(mergeCards(doc, keep, drop)).toBe(true)
+    const cards = readCards(doc)
+    const kept = cards.find((c) => c.id === keep)
+    expect(kept?.preview).toContain('Dawna rezydencja królów.')
+    expect(kept?.location?.name).toBe('Budavári Palota')
+    expect(kept?.status).toBe('missing')
+    // Plan karty, która zostaje, się nie zmienia.
+    expect(kept?.date).toBe('2026-12-27')
+    expect(kept?.time).toBe('10:30')
+    expect(readAttachments(doc)[0]?.cardId).toBe(keep)
+    expect(cards.find((c) => c.id === drop)?.deletedAt).toBeTruthy()
+  })
+
+  it('nie scala karty samej z sobą ani nieistniejącej', () => {
+    const doc = new Y.Doc()
+    const id = createCard(doc, { type: 'sight' }, new Date(), 'Zamek')
+    expect(mergeCards(doc, id, id)).toBe(false)
+    expect(mergeCards(doc, id, 'nieistnieje')).toBe(false)
+  })
+})
+
+describe('scalanie z „cofnij”', () => {
+  it('cofnięcie wraca kartę z kosza i oddaje jej plik', () => {
+    const doc = new Y.Doc()
+    const keep = createCard(doc, { type: 'sight', date: '2026-12-27' }, new Date(), 'Zamek')
+    const drop = createCard(doc, { type: 'sight' }, new Date(), 'Zamek\nOpis z drugiej karty.')
+    attachFile(doc, {
+      id: 'plik2',
+      cardId: drop,
+      name: 'bilet.pdf',
+      mime: 'application/pdf',
+      size: 10,
+      createdAt: new Date().toISOString(),
+    } as never)
+
+    const { undo } = undoable(doc, () => {
+      mergeCards(doc, keep, drop)
+    })
+    expect(readAttachments(doc)[0]?.cardId).toBe(keep)
+    undo()
+    const cards = readCards(doc)
+    expect(cards.find((c) => c.id === drop)?.deletedAt).toBeUndefined()
+    expect(readAttachments(doc)[0]?.cardId).toBe(drop)
+    expect(cards.find((c) => c.id === keep)?.preview).not.toContain('Opis z drugiej karty.')
   })
 })

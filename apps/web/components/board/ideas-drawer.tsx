@@ -90,7 +90,7 @@ function IdeaCard({
       </span>
       <span className="flex shrink-0 items-center gap-1.5">
         <OffMapMark card={card} />
-        <AmountBadge amounts={card.amounts ?? []} />
+        <AmountBadge amounts={card.amounts ?? []} date={card.date} />
         {variants > 0 && <VariantBadge card={card} count={variants} />}
       </span>
     </div>

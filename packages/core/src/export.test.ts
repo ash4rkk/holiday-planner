@@ -62,3 +62,14 @@ describe('eksport', () => {
     expect(html).toContain('drukuj / zapisz PDF')
   })
 })
+
+describe('nieznany typ karty z dokumentu (BUGS.md #8)', () => {
+  it('eksport HTML nie rzuca wyjątku, a typ nie trafia surowo do atrybutu', () => {
+    const d = new Y.Doc()
+    const id = createCard(d, { type: 'sight', date: '2027-07-14' }, new Date(), 'Zamek')
+    d.getMap<Y.Map<unknown>>('cards').get(id)?.set('type', 'x" onclick="alert(1)')
+    const html = exportHtml(exportModel(d, trip), rate, '2027-07-01')
+    expect(html).toContain('<article class="t-note">')
+    expect(html).not.toContain('onclick="alert')
+  })
+})

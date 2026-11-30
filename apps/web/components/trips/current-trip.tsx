@@ -92,11 +92,22 @@ export function CurrentTrip({
             <div className="min-w-0 flex-1">
               <p className="text-xs text-subtle">wydatki</p>
               <p className="truncate text-xl font-bold">
-                {formatAmount(summary.main ?? { value: summary.pln, currency: 'PLN' })}
+                {formatAmount(
+                  summary.main ?? {
+                    value: summary.pln,
+                    currency: 'PLN',
+                    ...(summary.plnMax !== undefined && { max: summary.plnMax }),
+                  },
+                )}
               </p>
               {summary.main && (
                 <p className="text-xs text-muted">
-                  ≈ {formatAmount({ value: summary.pln, currency: 'PLN' })}
+                  ≈{' '}
+                  {formatAmount({
+                    value: summary.pln,
+                    currency: 'PLN',
+                    ...(summary.plnMax !== undefined && { max: summary.plnMax }),
+                  })}
                 </p>
               )}
             </div>

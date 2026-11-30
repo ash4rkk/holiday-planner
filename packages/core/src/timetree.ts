@@ -179,36 +179,51 @@ export function timetreeToIcs(
     if (typeof ev.start_at !== 'number') continue
     const uid = ev.parent_id || ev.uuid || ev.id
     if (!uid) continue
-    const tz = ev.start_timezone || timeZone
-    const allDay = Boolean(ev.all_day)
-    const end = typeof ev.end_at === 'number' && ev.end_at >= ev.start_at ? ev.end_at : ev.start_at
-    lines.push('BEGIN:VEVENT', `UID:${uid}`, `SUMMARY:${escapeText(ev.title ?? '')}`)
-    const color = ev.label_id != null ? labels[String(ev.label_id)] : undefined
-    if (color) lines.push(`X-PLANER-COLOR:${color}`)
-    if (allDay) {
-      // Całodniowe: północ UTC, koniec to ostatni dzień włącznie.
-      const s = utcDate(ev.start_at)
-      lines.push(`DTSTART;VALUE=DATE:${icsDate(s)}`)
-      lines.push(`DTEND;VALUE=DATE:${icsDate(addDays(utcDate(end), 1))}`)
-    } else {
-      lines.push(`DTSTART:${wall(ev.start_at, tz)}`, `DTEND:${wall(end, ev.end_timezone || tz)}`)
-    }
-    if (ev.parent_id && typeof ev.recurrence_id === 'number') {
-      lines.push(
-        allDay
-          ? `RECURRENCE-ID;VALUE=DATE:${icsDate(utcDate(ev.recurrence_id))}`
-          : `RECURRENCE-ID:${wall(ev.recurrence_id, tz)}`,
-      )
-    } else {
-      for (const r of ev.recurrences ?? []) {
-        const line = recurrenceLine(r, tz, allDay)
-        if (line) lines.push(line)
-      }
-    }
-    lines.push('END:VEVENT')
+    // Dane z nieoficjalnego API: nieznana strefa albo czas poza zakresem Date rzuciłyby RangeError
+    // i przerwały sync całego kalendarza — takie jedno wydarzenie pomijamy.
+    try {
+      lines.push(...eventLines({ ...ev, start_at: ev.start_at }, uid, timeZone, labels))
+    } catch {}
   }
   lines.push('END:VCALENDAR')
   return lines.join('\r\n')
+}
+
+function eventLines(
+  ev: TimeTreeEvent & { start_at: number },
+  uid: string,
+  timeZone: string,
+  labels: Record<string, string>,
+): string[] {
+  const lines: string[] = []
+  const tz = ev.start_timezone || timeZone
+  const allDay = Boolean(ev.all_day)
+  const end = typeof ev.end_at === 'number' && ev.end_at >= ev.start_at ? ev.end_at : ev.start_at
+  lines.push('BEGIN:VEVENT', `UID:${uid}`, `SUMMARY:${escapeText(ev.title ?? '')}`)
+  const color = ev.label_id != null ? labels[String(ev.label_id)] : undefined
+  if (color) lines.push(`X-PLANER-COLOR:${color}`)
+  if (allDay) {
+    // Całodniowe: północ UTC, koniec to ostatni dzień włącznie.
+    const s = utcDate(ev.start_at)
+    lines.push(`DTSTART;VALUE=DATE:${icsDate(s)}`)
+    lines.push(`DTEND;VALUE=DATE:${icsDate(addDays(utcDate(end), 1))}`)
+  } else {
+    lines.push(`DTSTART:${wall(ev.start_at, tz)}`, `DTEND:${wall(end, ev.end_timezone || tz)}`)
+  }
+  if (ev.parent_id && typeof ev.recurrence_id === 'number') {
+    lines.push(
+      allDay
+        ? `RECURRENCE-ID;VALUE=DATE:${icsDate(utcDate(ev.recurrence_id))}`
+        : `RECURRENCE-ID:${wall(ev.recurrence_id, tz)}`,
+    )
+  } else {
+    for (const r of ev.recurrences ?? []) {
+      const line = recurrenceLine(r, tz, allDay)
+      if (line) lines.push(line)
+    }
+  }
+  lines.push('END:VEVENT')
+  return lines
 }
 
 export function timetreeOccurrences(

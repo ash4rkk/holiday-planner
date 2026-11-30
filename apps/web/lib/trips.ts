@@ -44,5 +44,7 @@ export async function insertTrip(values: typeof trips.$inferInsert): Promise<Tri
 }
 
 export async function patchTrip(id: string, values: Partial<typeof trips.$inferInsert>) {
+  // Id z akcji serwera (od klienta): nie-UUID w zapytaniu to błąd Postgresa, nie „nic do zmiany”.
+  if (!UUID.test(id)) return
   await getDb().update(trips).set(values).where(eq(trips.id, id))
 }

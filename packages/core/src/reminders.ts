@@ -1,4 +1,6 @@
+import { BOOKING_LEAD_DAYS, bookingTodo } from './booking'
 import type { CardSnapshot, CardType } from './cards'
+import { formatShortDate, todayLocal } from './dates'
 
 // Przypomnienia z kart: data + godzina (czas lokalny miejsca wyjazdu) − wyprzedzenie.
 // Tylko po stronie serwera (Temporal w Node 26; przeglądarki go jeszcze nie mają wszędzie).
@@ -17,6 +19,9 @@ export const DEFAULT_REMIND_MIN: ReminderDefaults = {
   food: 60,
 }
 
+/** Najdłuższe wyprzedzenie: 30 dni. */
+const MAX_REMIND_MIN = 30 * 1440
+
 export type ReminderRow = { cardId: string; fireAt: Date; title: string; body: string }
 
 function before(min: number): string {
@@ -26,29 +31,76 @@ function before(min: number): string {
   return `za ${h ? `${h} h` : ''}${h && m ? ' ' : ''}${m ? `${m} min` : ''}`
 }
 
+/**
+ * Przypomnienie o bilecie: trzy dni przed terminem, o 10:00 w strefie wyjazdu. Klucz przypomnień to
+ * (wyjazd, karta, godzina), więc to osobny wiersz obok przypomnienia o samej karcie.
+ */
+function bookingReminder(
+  card: CardSnapshot,
+  tripTitle: string,
+  timezone: string,
+  today: string,
+  now?: Date,
+): ReminderRow | undefined {
+  const by = card.booking?.by
+  if (!by || !bookingTodo(card, today)) return undefined
+  try {
+    const fire = Temporal.PlainDate.from(by)
+      .subtract({ days: BOOKING_LEAD_DAYS })
+      .toZonedDateTime({ timeZone: timezone, plainTime: '10:00' })
+    if (now && fire.epochMilliseconds <= now.getTime()) return undefined
+    return {
+      cardId: card.id,
+      fireAt: new Date(fire.epochMilliseconds),
+      title: card.title || 'karta bez tytułu',
+      body: [`bilety do ${formatShortDate(by)}`, card.booking?.url, tripTitle]
+        .filter(Boolean)
+        .join(' · '),
+    }
+  } catch {
+    return undefined // zła data albo nieznana strefa
+  }
+}
+
 export function computeReminders(
   cards: CardSnapshot[],
   tripTitle: string,
   timezone: string,
   defaults: ReminderDefaults = DEFAULT_REMIND_MIN,
+  /** Teraz — karty, które już się zaczęły, pomijamy (bez `now` liczy wszystkie, np. w testach). */
+  now?: Date,
 ): ReminderRow[] {
   const out: ReminderRow[] = []
+  const today = todayLocal(now)
   for (const card of cards) {
-    if (card.deletedAt || card.skipped || !card.date || !card.time) continue
+    if (card.deletedAt || card.skipped) continue
+    // Bilet z terminem przypominamy niezależnie od tego, czy karta ma już dzień i godzinę.
+    const booking = bookingReminder(card, tripTitle, timezone, today, now)
+    if (booking) out.push(booking)
+    if (!card.date || !card.time) continue
     const remind = card.remindMin ?? defaults[card.type]
-    if (!remind) continue
-    let start: Temporal.ZonedDateTime
+    // Pole z dokumentu Yjs (od klienta): ułamek albo ogromna liczba rzuciłyby wyjątkiem Temporal
+    // i zatrzymały przypomnienia całego wyjazdu.
+    if (!Number.isInteger(remind) || (remind as number) <= 0 || (remind as number) > MAX_REMIND_MIN)
+      continue
+    let fireAt: Date
     try {
-      start = Temporal.PlainDateTime.from(`${card.date}T${card.time}`).toZonedDateTime(timezone)
+      const start = Temporal.PlainDateTime.from(`${card.date}T${card.time}`).toZonedDateTime(
+        timezone,
+      )
+      // Karta, która już się zaczęła (np. dopisana do planu po fakcie), nie dostaje przypomnienia:
+      // worker wysyła wszystko z ostatnich 2 h, więc przyszłoby „za 1 h” o czymś, co minęło.
+      if (now && start.epochMilliseconds <= now.getTime()) continue
+      fireAt = new Date(start.subtract({ minutes: remind as number }).epochMilliseconds)
     } catch {
       continue // zła data/godzina albo nieznana strefa
     }
     out.push({
       cardId: card.id,
-      fireAt: new Date(start.subtract({ minutes: remind }).epochMilliseconds),
+      fireAt,
       title: card.title || 'karta bez tytułu',
       body: [
-        `${before(remind)} · ${card.time}`,
+        `${before(remind as number)} · ${card.time}`,
         card.location?.name && `⌖ ${card.location.name}`,
         tripTitle,
       ]

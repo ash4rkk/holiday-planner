@@ -4,6 +4,7 @@ import {
   type Amount,
   type CardSnapshot,
   formatAmount,
+  type RateLookup,
   sumByCurrency,
   todayLocal,
   totals,
@@ -11,30 +12,71 @@ import {
 import { Info } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cx } from '@/components/ui'
+import { useCurrencyFlip } from '@/lib/use-currency-flip'
 import { rateDate, useRates } from '@/lib/use-rates'
 
-/** Plakietka z sumą kwot karty (per waluta). */
+/**
+ * Suma kwot karty w złotych po kursie NBP z daty karty albo `undefined`, gdy nie ma czego
+ * przeliczać (wszystko już w złotych) albo brakuje kursu którejś waluty — wtedy lepiej nie
+ * pokazywać sumy, która czegoś nie obejmuje.
+ */
+function plnOf(amounts: Amount[], date: string | undefined, rate: RateLookup): Amount | undefined {
+  if (!amounts.some((a) => a.currency !== 'PLN')) return undefined
+  const day = rateDate(date)
+  let low = 0
+  let high = 0
+  for (const a of amounts) {
+    const r = a.currency === 'PLN' ? 1 : rate(a.currency, day)
+    if (r === undefined) return undefined
+    low += a.value * r
+    high += (a.max ?? a.value) * r
+  }
+  const value = Math.round(low * 100) / 100
+  const max = Math.round(high * 100) / 100
+  return { value, currency: 'PLN', ...(max > value && { max }) }
+}
+
+/**
+ * Plakietka z sumą kwot karty (per waluta). Kwota w obcej walucie pokazuje się na przemian w niej
+ * i w złotych — wszystkie kwoty w aplikacji obracają się tym samym zegarem, a oba napisy stoją
+ * w jednej komórce siatki, żeby wiersz karty nie skakał przy zmianie.
+ */
 export function AmountBadge({
   amounts,
+  date,
   className,
   plain,
 }: {
   amounts: Amount[]
+  /** Data karty — po jej kursie przeliczamy na złote (bez daty: kurs z dzisiaj). */
+  date?: string
   className?: string
   /** Sama kwota bez tła (Lista): nie konkuruje z tytułem karty. */
   plain?: boolean
 }) {
+  const today = todayLocal()
+  const pairs = useMemo(
+    () => amounts.map((a) => ({ currency: a.currency, date: rateDate(date, today) })),
+    [amounts, date, today],
+  )
+  const rate = useRates(pairs)
+  const showPln = useCurrencyFlip()
   if (!amounts.length) return null
+  const sums = sumByCurrency(amounts)
+  const text = sums.map(formatAmount).join(' + ')
+  const pln = plnOf(sums, date, rate)
+  const style = cx(
+    // Kwota bez koloru (pomarańcz to typ „jedzenie”): pogrubione cyfry o stałej szerokości.
+    'shrink-0 text-2xs font-bold text-text tabular-nums',
+    !plain && 'rounded-small bg-raised px-1.5 py-0.5',
+    className,
+  )
+  if (!pln) return <span className={style}>{text}</span>
+  const plnText = `≈ ${formatAmount(pln)}`
   return (
-    <span
-      className={cx(
-        // Kwota bez koloru (pomarańcz to typ „jedzenie”): pogrubione cyfry o stałej szerokości.
-        'shrink-0 text-2xs font-bold text-text tabular-nums',
-        !plain && 'rounded-small bg-raised px-1.5 py-0.5',
-        className,
-      )}
-    >
-      {sumByCurrency(amounts).map(formatAmount).join(' + ')}
+    <span className={cx('flip', style)} title={`${text} · ${plnText}`}>
+      <span aria-hidden={showPln}>{text}</span>
+      <span aria-hidden={!showPln}>{plnText}</span>
     </span>
   )
 }
@@ -94,11 +136,20 @@ export function TotalsText({
   const main = useAnimatedNumber(t.main?.value ?? 0)
   const any = cards.some((c) => !c.deletedAt && c.amounts?.length)
   if (!any) return null
+  // Widełki pokazujemy bez animacji: dwie granice dochodzące osobno tylko rozpraszają.
+  const range = t.plnMax !== undefined
   return (
     <span className={cx('font-bold tabular-nums', className)}>
       {[
-        t.pln > 0 && formatAmount({ value: pln, currency: 'PLN' }),
-        t.main && t.main.value > 0 && `≈ ${formatAmount({ ...t.main, value: main })}`,
+        t.pln > 0 &&
+          formatAmount({
+            value: range ? t.pln : pln,
+            currency: 'PLN',
+            ...(range && { max: t.plnMax }),
+          }),
+        t.main &&
+          t.main.value > 0 &&
+          `≈ ${formatAmount(range ? t.main : { ...t.main, value: main })}`,
         ...t.unconverted.map((a) => `+ ${formatAmount(a)} (bez kursu)`),
       ]
         .filter(Boolean)
@@ -116,7 +167,11 @@ export function DayTotal({ cards, mainCurrency }: { cards: CardSnapshot[]; mainC
   const [pinned, setPinned] = useState(false)
   const [hover, setHover] = useState(false)
   if (!t.pln && !t.unconverted.length) return null
-  const plnText = formatAmount({ value: t.pln, currency: 'PLN' })
+  const plnText = formatAmount({
+    value: t.pln,
+    currency: 'PLN',
+    ...(t.plnMax !== undefined && { max: t.plnMax }),
+  })
   const extra = t.unconverted.map((a) => ` + ${formatAmount(a)}`).join('')
   if (!t.main)
     return (

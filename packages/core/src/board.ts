@@ -4,6 +4,7 @@ import { byDayPlace, byTime, CARD_SIZE, type CardSnapshot, GRID, snapToGrid } fr
 import { dateRange } from './dates'
 import { roundClock, shiftClock, TYPICAL_STAY_MIN } from './gaps'
 import { cardsOf } from './trip-doc'
+import { yMapEntries, yMapValues } from './ymap'
 
 // Tablica w dokumencie wyjazdu:
 //   frames: Y.Map<frameId, Y.Map{ title, x, y, w, h }>   — ramki-grupy
@@ -54,21 +55,21 @@ function toYMap(values: Record<string, unknown>): Y.Map<unknown> {
 }
 
 export function readFrames(doc: Y.Doc): FrameSnapshot[] {
-  return [...framesOf(doc).entries()].map(([id, f]) => ({
+  return yMapEntries(framesOf(doc)).map(([id, f]) => ({
     id,
     ...(f.toJSON() as Omit<FrameSnapshot, 'id'>),
   }))
 }
 
 export function readEdges(doc: Y.Doc): EdgeSnapshot[] {
-  return [...edgesOf(doc).entries()].map(([id, e]) => ({
+  return yMapEntries(edgesOf(doc)).map(([id, e]) => ({
     id,
     ...(e.toJSON() as Omit<EdgeSnapshot, 'id'>),
   }))
 }
 
 export function readWidgets(doc: Y.Doc): WidgetSnapshot[] {
-  return [...widgetsOf(doc).entries()]
+  return yMapEntries(widgetsOf(doc))
     .filter(([kind]) => (WIDGET_KINDS as readonly string[]).includes(kind))
     .map(([kind, w]) => ({
       kind: kind as WidgetKind,
@@ -123,7 +124,8 @@ export function resizeFrame(doc: Y.Doc, id: string, rect: Rect) {
 export function deleteFrame(doc: Y.Doc, id: string) {
   doc.transact(() => {
     framesOf(doc).delete(id)
-    for (const card of cardsOf(doc).values()) if (card.get('frameId') === id) card.delete('frameId')
+    for (const card of yMapValues(cardsOf(doc)))
+      if (card.get('frameId') === id) card.delete('frameId')
   })
 }
 
@@ -167,7 +169,7 @@ export function frameAt(frames: FrameSnapshot[], card: Rect): string | undefined
 export function assignFrames(doc: Y.Doc) {
   const frames = readFrames(doc)
   doc.transact(() => {
-    for (const card of cardsOf(doc).values()) {
+    for (const card of yMapValues(cardsOf(doc))) {
       const rect = {
         x: card.get('x') as number,
         y: card.get('y') as number,

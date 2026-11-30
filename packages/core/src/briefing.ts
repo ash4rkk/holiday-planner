@@ -72,6 +72,13 @@ const minutesOf = (time: string) => {
 }
 
 /** Burza w kodach WMO (Open-Meteo): 95 burza, 96 i 99 burza z gradem. */
+/**
+ * Koniec karty w minutach dnia, najwyżej do północy: godziny deszczu są tylko z tego dnia, a czas
+ * trwania z dokumentu (Infinity, 1e12) zamieniał pętlę po godzinach w zawieszenie karty przeglądarki.
+ */
+const dayEnd = (start: number, span: number | undefined) =>
+  Math.min(start + (span !== undefined && Number.isFinite(span) && span > 0 ? span : 60), 1440)
+
 export const isStormCode = (code: number) => code >= 95 && code <= 99
 
 export type Sky = 'rain' | 'storm'
@@ -88,7 +95,7 @@ export function cardSkies(cards: CardSnapshot[], date: string, hours: SkyHour[])
   for (const c of cards) {
     if (c.date !== date || !c.time || c.deletedAt || c.variantOf || c.skipped) continue
     const start = minutesOf(c.time)
-    const end = start + (spanMin(c) ?? 60)
+    const end = dayEnd(start, spanMin(c))
     let sky: Sky | undefined
     for (let h = Math.floor(start / 60); h * 60 < end; h++) {
       const at = byHour.get(h)
@@ -114,7 +121,7 @@ export function cardsInRain(
   return cards.filter((c) => {
     if (c.date !== date || !c.time || c.deletedAt || c.variantOf || c.skipped) return false
     const start = minutesOf(c.time)
-    const end = start + (spanMin(c) ?? 60)
+    const end = dayEnd(start, spanMin(c))
     for (let h = Math.floor(start / 60); h * 60 < end; h++) if (wet.has(h)) return true
     return false
   })

@@ -141,6 +141,26 @@ body {
 
 /* W warstwie, żeby klasy Tailwind (obramowanie, tło) mogły to nadpisać. */
 @layer components {
+  /* Kwota w obcej walucie: raz waluta, raz złote. Oba napisy leżą w jednej komórce siatki, więc
+     wiersz karty nie skacze, a szerokość bierze się z dłuższego z nich. Ten, którego nie widać,
+     stoi wyżej — przy zmianie jeden znika w górę, drugi wchodzi od dołu. „Ogranicz ruch” wyłącza
+     przejścia globalnie (blok wyżej), więc zostaje samo przestawienie napisu. */
+  .flip {
+    display: inline-grid;
+    align-items: center;
+    justify-items: inherit;
+  }
+  .flip > * {
+    grid-area: 1 / 1;
+    transition:
+      opacity 260ms var(--ease-soft),
+      translate 260ms var(--ease-soft);
+  }
+  .flip > [aria-hidden='true'] {
+    opacity: 0;
+    translate: 0 -0.45em;
+  }
+
   .island {
     background-color: var(--panel);
     border: 1px solid var(--line);

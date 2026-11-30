@@ -1,6 +1,7 @@
 import { nanoid } from 'nanoid'
 import * as Y from 'yjs'
 import { daysBetween } from './dates'
+import { yMapEntries } from './ymap'
 
 // Lista pakowania wyjazdu: mapa `packing` w dokumencie Yjs — wspólna dla obu osób i offline.
 
@@ -82,14 +83,14 @@ export function readPacking(doc: Y.Doc): PackingItem[] {
     const i = PACKING_CATEGORIES.indexOf(c as PackingCategory)
     return i === -1 ? PACKING_CATEGORIES.length : i
   }
-  return [...packingOf(doc).entries()]
+  return yMapEntries(packingOf(doc))
     .map(([id, m]) => ({
       id,
-      text: (m.get('text') as string) ?? '',
+      text: typeof m.get('text') === 'string' ? (m.get('text') as string) : '',
       category: ((m.get('category') as PackingCategory) ?? 'inne') as PackingCategory,
       owner: m.get('owner') as string | undefined,
       packed: m.get('packed') === true,
-      createdAt: (m.get('createdAt') as string) ?? '',
+      createdAt: typeof m.get('createdAt') === 'string' ? (m.get('createdAt') as string) : '',
     }))
     .sort((a, b) => order(a.category) - order(b.category) || a.createdAt.localeCompare(b.createdAt))
 }

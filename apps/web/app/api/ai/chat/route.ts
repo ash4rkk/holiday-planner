@@ -4,12 +4,16 @@ import {
   type CardLocation,
   type CardProposal,
   normalizeChanges,
+  normalizePlaceChecks,
   normalizeProposals,
   PROPOSAL_DECISIONS,
   proposalsSummary,
   readCards,
+  todayLocal,
 } from '@planer/core'
 import { aiMessages, and, asc, desc, eq, getDb, sql, users } from '@planer/core/db'
+import { sendPush } from '@planer/core/push'
+import { getAiPushEnabled } from '@planer/core/settings'
 import { z } from 'zod'
 import {
   budgetAllows,
@@ -20,8 +24,10 @@ import {
 } from '@/lib/ai/budget'
 import { activeRun, endRun, startRun } from '@/lib/ai/chat-runs'
 import { AI_MODEL, aiConfigured, anthropic, fallback } from '@/lib/ai/client'
+import { dayFacts } from '@/lib/ai/day-facts'
 import { attachmentBlock } from '@/lib/ai/files'
 import { CHAT_INSTRUCTIONS } from '@/lib/ai/prompts'
+import { CHAT_TOOLS } from '@/lib/ai/tools'
 import { attachmentInDoc, loadTripDoc, nowInTrip, tripContextFor } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
 import { geocode, resolvePlace } from '@/lib/maps-resolve'
@@ -36,154 +42,6 @@ const HISTORY_STEP = 20
 // Cisza w strumieniu (wyszukiwanie, rozumowanie): Cloudflare zrywa połączenie po 100 s bez danych.
 const PING_MS = 15_000
 const CUT_NOTE = '\n\n_(odpowiedź urwana — zapytaj o dalszy ciąg)_'
-
-const READ_ATTACHMENT: Anthropic.Beta.BetaTool = {
-  name: 'read_attachment',
-  description:
-    'Odczytuje załącznik wyjazdu (bilet, rezerwację, paragon — PDF albo zdjęcie) po identyfikatorze z opisu wyjazdu (att:…). Użyj, gdy pytanie dotyczy szczegółów pliku.',
-  input_schema: {
-    type: 'object',
-    properties: { id: { type: 'string', description: 'identyfikator pliku bez prefiksu att:' } },
-    required: ['id'],
-    additionalProperties: false,
-  },
-  strict: true,
-  eager_input_streaming: true,
-}
-const nullable = (type: 'string' | 'number', description: string) => ({
-  type: [type, 'null'],
-  description,
-})
-const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
-  name: 'propose_cards',
-  description:
-    'Proponuje nowe karty: każde polecane miejsce lub pomysł. Pokazują się przy odpowiedzi w czacie, a osoba wybiera, czy dodać je do pomysłów albo do planu. Najwyżej 8 kart.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      cards: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            type: { type: 'string', enum: ['stay', 'sight', 'food', 'transport', 'note'] },
-            title: { type: 'string', description: 'krótki tytuł karty' },
-            date: nullable('string', 'YYYY-MM-DD'),
-            time: nullable('string', 'HH:MM, czas lokalny miejsca'),
-            end_time: nullable(
-              'string',
-              'transport: HH:MM przyjazdu, czas lokalny celu; inne typy — null',
-            ),
-            duration_min: nullable('number', 'czas trwania w minutach'),
-            place: nullable(
-              'string',
-              'nazwa miejsca z miastem; transport — stacja lub lotnisko odjazdu',
-            ),
-            destination: nullable(
-              'string',
-              'transport: stacja lub lotnisko przyjazdu z miastem; inne typy — null',
-            ),
-            address: nullable('string', 'pełny adres: ulica i numer, kod, miasto'),
-            amount: nullable('number', 'koszt'),
-            currency: nullable('string', 'kod ISO, np. EUR'),
-            description: nullable('string', '1–2 zdania o miejscu: czym jest i dlaczego warto'),
-            notes: nullable(
-              'string',
-              'praktyczne uwagi: wejście, kolejki, godziny, ubiór — bez powtarzania opisu',
-            ),
-            tickets_url: nullable('string', 'oficjalna strona kupna biletów lub rezerwacji'),
-            needs_booking: {
-              type: ['boolean', 'null'],
-              description: 'trzeba kupić bilet lub zarezerwować',
-            },
-            variant_of: nullable(
-              'string',
-              'id istniejącej karty, której ta propozycja jest zamiennikiem (np. plan B na deszcz); inaczej null',
-            ),
-          },
-          required: [
-            'type',
-            'title',
-            'date',
-            'time',
-            'end_time',
-            'duration_min',
-            'place',
-            'destination',
-            'address',
-            'amount',
-            'currency',
-            'description',
-            'notes',
-            'tickets_url',
-            'needs_booking',
-            'variant_of',
-          ],
-          additionalProperties: false,
-        },
-      },
-    },
-    required: ['cards'],
-    additionalProperties: false,
-  },
-  strict: true,
-  eager_input_streaming: true,
-}
-const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
-  name: 'propose_changes',
-  description:
-    'Proponuje zmiany w istniejących kartach planu (godzina, dzień, czas trwania, status, miejsce, dopisek). Osoba widzi „było → będzie” i sama zatwierdza każdą zmianę. Pola bez zmiany: null. Najwyżej 8 zmian.',
-  input_schema: {
-    type: 'object',
-    properties: {
-      changes: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            card_id: { type: 'string', description: 'identyfikator karty z opisu wyjazdu' },
-            reason: { type: 'string', description: 'krótko: dlaczego ta zmiana' },
-            date: nullable('string', 'nowy dzień YYYY-MM-DD'),
-            time: nullable('string', 'nowa godzina HH:MM, czas lokalny miejsca'),
-            duration_min: nullable('number', 'nowy czas trwania w minutach'),
-            // anyOf, nie type: ['string', 'null'] + enum — tryb strict odrzuca wtedy cały schemat (400).
-            status: {
-              anyOf: [{ type: 'string', enum: ['missing', 'booked', 'none'] }, { type: 'null' }],
-              description:
-                'missing = do rezerwacji, booked = zarezerwowane, none = bez statusu, null = bez zmiany',
-            },
-            place: nullable('string', 'nowa nazwa miejsca z miastem'),
-            address: nullable('string', 'nowy pełny adres'),
-            append_text: nullable('string', 'dopisek na końcu treści karty, np. „bilety: <link>”'),
-          },
-          required: [
-            'card_id',
-            'reason',
-            'date',
-            'time',
-            'duration_min',
-            'status',
-            'place',
-            'address',
-            'append_text',
-          ],
-          additionalProperties: false,
-        },
-      },
-    },
-    required: ['changes'],
-    additionalProperties: false,
-  },
-  // Bez strict: API dopuszcza najwyżej 16 pól z unią typów (nullable/anyOf) we wszystkich narzędziach
-  // strict razem — propose_cards ma ich 14 (zapas: 2), z tymi 7 byłoby 21 i każde pytanie kończyłoby się 400.
-  // normalizeChanges i tak sprawdza każde pole.
-}
-
-const WEB_SEARCH: Anthropic.Beta.BetaWebSearchTool20260209 = {
-  type: 'web_search_20260209',
-  name: 'web_search',
-  max_uses: 3,
-}
 
 const body = z.object({ tripId: z.string(), message: z.string().trim().min(1).max(4000) })
 
@@ -300,6 +158,9 @@ export async function POST(request: Request) {
   const { tripId, message } = parsed.data
   const trip = await getTrip(tripId)
   if (!trip) return Response.json({ error: 'nie ma takiego wyjazdu' }, { status: 404 })
+  // Pytania wielokrokowe: te, które aplikacja wysyła sama, i te same prośby napisane ręcznie
+  // („ułóż mi plan z pomysłów”) — stąd szukanie w całej treści, nie tylko na początku.
+  const planning = /\b(ułóż|uloz|rozplanuj|plan b|sprawdź godziny|sprawdz godziny)\b/i.test(message)
   if (!aiConfigured())
     return Response.json({ error: 'AI nie jest skonfigurowane na serwerze' }, { status: 503 })
   if (!(await budgetAllows(WORST_CASE.chatRound))) {
@@ -323,6 +184,9 @@ export async function POST(request: Request) {
   let history: { role: 'user' | 'assistant'; content: unknown[] }[]
   let questionId: string | undefined
   const prompt = `[teraz: ${nowInTrip(trip.timezone)} · pyta: ${user.name}]\n${message}`
+  // Fakty dnia idą tylko w to jedno pytanie; w historii zostaje samo pytanie (stare prognozy
+  // byłyby śmieciem, za który płacimy przy każdej kolejnej turze).
+  let facts = ''
   try {
     doc = await loadTripDoc(tripId)
     context = await tripContextFor(trip, doc)
@@ -399,6 +263,16 @@ export async function POST(request: Request) {
     let current: ReturnType<ReturnType<typeof anthropic>['beta']['messages']['stream']> | undefined
     let failure: unknown
     try {
+      // Pogoda i dojazdy dopiero tutaj: strumień już idzie, więc czekanie na Open-Meteo widać jako
+      // stan, a nie jako ciszę przed odpowiedzią. W treść pytania, nie w prompt systemowy (cache).
+      send('status', { text: 'sprawdzam pogodę i dojazdy…' })
+      facts = await dayFacts(trip as NonNullable<typeof trip>, readCards(doc), todayLocal()).catch(
+        () => '',
+      )
+      if (facts) {
+        const first = turn[0] as Param & { content: { type: 'text'; text: string }[] }
+        first.content = [{ type: 'text', text: `${prompt}\n\n${facts}` }]
+      }
       for (let round = 0; round < MAX_ROUNDS; round++) {
         // Długie pytanie (kilka rund z wyszukiwaniem) nie przekracza limitu po cichu: kolejna runda
         // tylko, gdy w limicie mieści się jej najgorszy koszt.
@@ -413,15 +287,17 @@ export async function POST(request: Request) {
             model: AI_MODEL,
             max_tokens: 16000,
             ...fallback(),
-            // Czat nie potrzebuje głębokiego rozumowania; low to też niższy koszt.
-            output_config: { effort: 'low' },
+            // Zwykłe pytania o plan nie potrzebują głębokiego rozumowania (low to też niższy
+            // koszt), ale „ułóż dzień” i „plan B” to zadania wielokrokowe: kolejność, dojazdy,
+            // godziny otwarcia, brak kolizji. Tam dajemy medium — takie pytania są rzadkie.
+            output_config: { effort: planning ? 'medium' : 'low' },
             // Cache także historii: kolejne rundy tego pytania i następne pytania czytają ją z cache.
             cache_control: { type: 'ephemeral' },
             system: [
               { type: 'text', text: CHAT_INSTRUCTIONS },
               { type: 'text', text: context, cache_control: { type: 'ephemeral' } },
             ],
-            tools: [WEB_SEARCH, READ_ATTACHMENT, PROPOSE_CARDS, PROPOSE_CHANGES],
+            tools: [...CHAT_TOOLS],
             messages: [
               ...(history.map((h) => ({ role: h.role, content: h.content })) as Param[]),
               ...turn,
@@ -484,6 +360,17 @@ export async function POST(request: Request) {
               type: 'tool_result',
               tool_use_id: call.id,
               content: `Pokazano propozycji: ${cards.length}. Czekają na zatwierdzenie osoby — jeszcze ich nie ma w planie.`,
+            })
+            continue
+          }
+          if (call.name === 'propose_place_check') {
+            const changes = normalizePlaceChecks(call.input, readCards(doc))
+            changed.push(...changes)
+            send('changes', { changes })
+            results.push({
+              type: 'tool_result',
+              tool_use_id: call.id,
+              content: `Pokazano sprawdzonych miejsc: ${changes.length}. Czekają na zatwierdzenie osoby.`,
             })
             continue
           }
@@ -587,6 +474,19 @@ export async function POST(request: Request) {
           createdAt: new Date(),
         })
         .returning({ id: aiMessages.id })
+      // Czat zamknięty, a odpowiedź dokończyła się w tle: inaczej nikt o niej nie wie, dopóki go nie
+      // otworzy. Push tylko do osoby, która pytała, i tylko gdy nie czyta już strumienia.
+      if (!connected && !stopped && (await getAiPushEnabled().catch(() => false))) {
+        await sendPush(
+          { userIds: [user.id] },
+          {
+            title: 'AI odpowiedziało',
+            body: message.length > 80 ? `${message.slice(0, 80)}…` : message,
+            url: `/trips/${tripId}/list`,
+            tag: `ai-${tripId}`,
+          },
+        ).catch(() => {})
+      }
       send('done', {
         id: saved?.id,
         questionId,

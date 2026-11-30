@@ -315,7 +315,8 @@ export async function planLeg(
   trip: TripTravel,
   // ride: tylko przejazd (inne połączenie), bez zamiany na dojście pieszo.
   // live: z bieżącej pozycji; ta się zmienia, więc wyniku nie ma po co czytać ani zapisywać.
-  options: { refresh?: boolean; ride?: boolean; live?: boolean } = {},
+  // cacheOnly: tylko to, co już w bazie — żadnych zapytań do OSRM i Google (kontekst dla AI).
+  options: { refresh?: boolean; ride?: boolean; live?: boolean; cacheOnly?: boolean } = {},
 ): Promise<PlanResult> {
   // Powrót po północy albo zapas przed nocnym lotem: liczymy na dzień, w którym odcinek naprawdę jest.
   const leg = request.dayOffset
@@ -343,6 +344,8 @@ export async function planLeg(
       return { plan: cached }
     if (!miss && cached && age < maxAge) return { plan: cached }
   }
+  // Czytamy wyłącznie cache: stary wpis jest i tak lepszy niż nic, a limitów nie ruszamy.
+  if (options.cacheOnly) return { plan: cached }
 
   const osrmRoute = await osrm(mode === 'drive' ? 'car' : 'foot', leg.from, leg.to)
   const input: PlanInput = {

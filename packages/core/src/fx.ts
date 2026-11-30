@@ -1,5 +1,5 @@
 import { and, eq, gte, lte } from 'drizzle-orm'
-import { addDays } from './dates'
+import { addDays, isIsoDate } from './dates'
 import { fxRates, getDb } from './db'
 import { logEvent } from './events'
 
@@ -54,7 +54,8 @@ export async function getRates(
   const byCurrency = new Map<string, string[]>()
   for (const { currency, date } of requests) {
     const code = currency.toUpperCase()
-    if (code === 'PLN' || !/^[A-Z]{3}$/.test(code)) continue
+    // Daty z adresu (`/api/fx`): zła data wywróciłaby `addDays` (RangeError) albo zapytanie do bazy.
+    if (code === 'PLN' || !/^[A-Z]{3}$/.test(code) || !isIsoDate(date)) continue
     const list = byCurrency.get(code) ?? []
     list.push(date)
     byCurrency.set(code, list)

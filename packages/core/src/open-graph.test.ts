@@ -35,3 +35,9 @@ describe('parseOpenGraph', () => {
     expect(decodeEntities('a &lt;b&gt; &#x41; &unknown;')).toBe('a <b> A &unknown;')
   })
 })
+
+describe('decodeEntities — nazwy z Object.prototype (BUGS.md #12)', () => {
+  it('„&constructor;” i „&toString;” zostają jak są', () => {
+    expect(decodeEntities('A &constructor; B &toString;')).toBe('A &constructor; B &toString;')
+  })
+})

@@ -25,3 +25,18 @@ describe('dates', () => {
     expect(formatDateSpan(null, null)).toBe('bez dat')
   })
 })
+
+describe('isIsoDate — dni spoza miesiąca (BUGS.md #1)', () => {
+  it('odrzuca 30 lutego, 31 kwietnia i 29 lutego w roku zwykłym', () => {
+    expect(isIsoDate('2027-02-30')).toBe(false)
+    expect(isIsoDate('2027-04-31')).toBe(false)
+    expect(isIsoDate('2027-02-29')).toBe(false)
+    expect(isIsoDate('2027-00-10')).toBe(false)
+  })
+
+  it('przyjmuje 29 lutego w roku przestępnym i ostatnie dni miesięcy', () => {
+    expect(isIsoDate('2028-02-29')).toBe(true)
+    expect(isIsoDate('2027-04-30')).toBe(true)
+    expect(isIsoDate('2027-12-31')).toBe(true)
+  })
+})

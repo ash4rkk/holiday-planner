@@ -1,0 +1,210 @@
+import type Anthropic from '@anthropic-ai/sdk'
+import {
+  applyCardChange,
+  bookingTodo,
+  type CardChange,
+  type CardSnapshot,
+  createCard,
+  normalizeChanges,
+  normalizePlaceChecks,
+  normalizeProposals,
+  openingProblem,
+  openingSummary,
+  proposalText,
+  readCards,
+  sumByCurrency,
+} from '@planer/core'
+import { describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { PROPOSE_CARDS, PROPOSE_CHANGES, PROPOSE_PLACE_CHECK } from './tools'
+
+// Cała ścieżka jednej tury czatu bez pytania API: wejście narzędzia takie, jakie przysyła model
+// (ze wszystkimi polami wymaganymi przez schemat) → normalizacja → zatwierdzenie → stan karty.
+// Zmiana schematu bez zmiany normalizacji przestaje tu przechodzić.
+
+type Schema = { properties?: Record<string, { items?: { required?: string[] } }> }
+
+/** Pola, które model musi przysłać w jednym elemencie listy narzędzia. */
+function requiredItemFields(tool: Anthropic.Beta.BetaTool, list: string): string[] {
+  return (tool.input_schema as Schema).properties?.[list]?.items?.required ?? []
+}
+
+/** Czy udawana odpowiedź modelu ma wszystkie pola, których żąda schemat narzędzia. */
+function hasAllFields(tool: Anthropic.Beta.BetaTool, list: string, item: object): string[] {
+  return requiredItemFields(tool, list).filter((key) => !(key in item))
+}
+
+const trip = { startDate: '2026-12-26', endDate: '2027-01-02' }
+
+const full = (item: Record<string, unknown>, tool: Anthropic.Beta.BetaTool, list: string) =>
+  Object.fromEntries([
+    ...requiredItemFields(tool, list).map((key) => [key, null]),
+    ...Object.entries(item),
+  ])
+
+describe('tura czatu: propozycja karty z widełkami', () => {
+  const card = full(
+    {
+      type: 'sight',
+      title: 'Parlament Węgierski',
+      date: '2026-12-30',
+      time: '15:30',
+      duration_min: 60,
+      place: 'Országház, Budapeszt',
+      address: 'Kossuth Lajos tér 1-3, 1055 Budapeszt',
+      amount: 3000,
+      amount_max: 4000,
+      currency: 'HUF',
+      description: 'Neogotycki gmach parlamentu nad Dunajem.',
+      notes: 'Wejście tylko z przewodnikiem, bilet na konkretną godzinę.',
+      tickets_url: 'https://jegy.parlament.hu',
+      needs_booking: true,
+    },
+    PROPOSE_CARDS,
+    'cards',
+  )
+
+  it('model wysyła wszystkie wymagane pola', () => {
+    expect(hasAllFields(PROPOSE_CARDS, 'cards', card)).toEqual([])
+  })
+
+  it('widełki wchodzą do treści karty i do sum', () => {
+    const [proposal] = normalizeProposals({ cards: [card] }, trip)
+    expect(proposal?.amount).toEqual({ value: 3000, currency: 'HUF', max: 4000 })
+    const text = proposalText(proposal as never)
+    expect(text).toContain('/+3000-4000 HUF')
+
+    const doc = new Y.Doc()
+    createCard(doc, { type: 'sight', date: '2026-12-30' }, new Date(), text)
+    const saved = readCards(doc)[0]
+    expect(saved?.amounts).toEqual([{ value: 3000, currency: 'HUF', max: 4000 }])
+    expect(sumByCurrency(saved?.amounts ?? [])).toEqual([
+      { currency: 'HUF', value: 3000, max: 4000 },
+    ])
+    // Link do biletów i status „do rezerwacji” nie zostają w kwotach ani w tytule.
+    expect(saved?.title).toBe('Parlament Węgierski')
+  })
+})
+
+describe('tura czatu: sprawdzone miejsce (godziny i bilety)', () => {
+  const doc = new Y.Doc()
+  const id = createCard(
+    doc,
+    { type: 'sight', date: '2026-12-28', time: '11:00', durationMin: 90 },
+    new Date(),
+    'Węgierskie Muzeum Narodowe',
+  )
+  const input = {
+    cards: [
+      {
+        card_id: `card:${id}`,
+        needs_booking: true,
+        tickets_url: 'https://mnm.hu/bilety',
+        booking_by: '',
+        booking_note: 'bilet na konkretną godzinę',
+        week: [
+          '',
+          '10:00-18:00',
+          '10:00-18:00',
+          '10:00-18:00',
+          '10:00-18:00',
+          '10:00-18:00',
+          '10:00-18:00',
+        ],
+        exceptions: [{ date: '2026-12-31', hours: '10:00-14:00' }],
+        note: 'ostatnie wejście 45 min przed zamknięciem',
+        source: 'https://mnm.hu',
+      },
+    ],
+  }
+
+  it('model wysyła wszystkie wymagane pola', () => {
+    expect(hasAllFields(PROPOSE_PLACE_CHECK, 'cards', input.cards[0] as object)).toEqual([])
+  })
+
+  it('zapisane godziny włączają etykietę, a bilet ustawia „do rezerwacji”', () => {
+    const changes = normalizePlaceChecks(input, readCards(doc))
+    expect(changes).toHaveLength(1)
+    // Bilet potrzebny, a karta nie jest zarezerwowana → status w tej samej zmianie.
+    expect(changes[0]?.status).toBe('missing')
+    expect(applyCardChange(doc, changes[0] as CardChange, readCards(doc))).toBe(true)
+
+    const card = readCards(doc)[0]
+    expect(openingSummary(card?.opening as never)).toBe(
+      'pon zamknięte · wt–nd 10:00–18:00 · 2026-12-31: 10:00–14:00',
+    )
+    // Karta stoi w poniedziałek — aplikacja mówi to sama, bez pytania AI.
+    expect(openingProblem(card as CardSnapshot)).toEqual({
+      kind: 'closed',
+      label: 'zamknięte w poniedziałek',
+    })
+    expect(card?.booking).toMatchObject({
+      required: true,
+      url: 'https://mnm.hu/bilety',
+      note: 'bilet na konkretną godzinę',
+    })
+    expect(bookingTodo(card as CardSnapshot, '2026-12-01')).toEqual({
+      label: 'do rezerwacji',
+      late: false,
+    })
+  })
+
+  it('po przeniesieniu na wtorek etykieta znika, a na 31 grudnia po 14:00 wraca', () => {
+    const card = readCards(doc)[0] as CardSnapshot
+    expect(openingProblem({ ...card, date: '2026-12-29' })).toBeUndefined()
+    expect(openingProblem({ ...card, date: '2026-12-31', time: '15:00' })?.kind).toBe('late')
+  })
+})
+
+describe('tura czatu: odchudzanie dnia', () => {
+  it('„nie zdążycie” zdejmuje kartę z dnia, a pominięcie ją przekreśla', () => {
+    const doc = new Y.Doc()
+    const a = createCard(
+      doc,
+      { type: 'sight', date: '2026-12-29', time: '16:30' },
+      new Date(),
+      'Lodowisko',
+    )
+    const b = createCard(
+      doc,
+      { type: 'food', date: '2026-12-29', time: '20:00' },
+      new Date(),
+      'Szimpla Kert',
+    )
+    const changes = normalizeChanges(
+      {
+        changes: [
+          full(
+            { card_id: a, reason: 'dzień jest przepełniony', to_ideas: true },
+            PROPOSE_CHANGES,
+            'changes',
+          ),
+          full(
+            { card_id: b, reason: 'zamknięte w sylwestra', skip: true },
+            PROPOSE_CHANGES,
+            'changes',
+          ),
+        ],
+      },
+      readCards(doc),
+      trip,
+    )
+    expect(changes).toHaveLength(2)
+    for (const change of changes) applyCardChange(doc, change, readCards(doc))
+    const byId = new Map(readCards(doc).map((c) => [c.id, c]))
+    expect(byId.get(a)?.date).toBeUndefined()
+    expect(byId.get(b)?.skipped).toBe(true)
+    expect(byId.get(b)?.date).toBe('2026-12-29')
+  })
+
+  it('model, który przysyła same null-e, nie tworzy pustych zmian', () => {
+    const doc = new Y.Doc()
+    const id = createCard(doc, { type: 'sight', date: '2026-12-29' }, new Date(), 'Cytadela')
+    const changes = normalizeChanges(
+      { changes: [full({ card_id: id, reason: 'bez zmian' }, PROPOSE_CHANGES, 'changes')] },
+      readCards(doc),
+      trip,
+    )
+    expect(changes).toEqual([])
+  })
+})

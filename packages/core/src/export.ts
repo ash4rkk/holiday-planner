@@ -1,8 +1,10 @@
 import type * as Y from 'yjs'
 import { type Amount, formatAmount, type RateLookup, sumByCurrency, totals } from './amounts'
 import { readAttachments } from './attachments'
+import { bookingTodo } from './booking'
 import { arrivalLabel, CARD_STATUS_LABELS, CARD_TYPE_LABELS, type CardSnapshot } from './cards'
-import { formatDateSpan, formatDayHeader, formatShortDate } from './dates'
+import { formatDateSpan, formatDayHeader, formatShortDate, todayLocal } from './dates'
+import { openingLine } from './opening'
 import {
   type Block,
   blocksToHtml,
@@ -70,11 +72,27 @@ export function cardMeta(card: CardSnapshot): string[] {
         : `${card.durationMin} min`),
     !card.endTime && card.endDate && `do ${formatShortDate(card.endDate)}`,
     card.status && CARD_STATUS_LABELS[card.status],
+    openingLine(card),
+    bookingLine(card),
     card.location?.name &&
       `⌖ ${card.location.name}${card.location.address ? `, ${card.location.address}` : ''}`,
     card.destination?.name && `→ ${card.destination.name}`,
     card.amounts?.length && sumByCurrency(card.amounts).map(formatAmount).join(' + '),
   ].filter((x): x is string => Boolean(x))
+}
+
+/** Rezerwacja w jednej linii: co zostało do załatwienia i gdzie kupić. */
+function bookingLine(card: CardSnapshot): string | undefined {
+  const booking = card.booking
+  if (!booking?.required) return undefined
+  const host = booking.url && new URL(booking.url).host.replace(/^www\./, '')
+  const todo = bookingTodo(card, todayLocal())
+  // Samo „do rezerwacji” mówi już status karty — tu dokładamy tylko termin i adres kasy.
+  return (
+    [todo?.label.startsWith('bilety') && `● ${todo.label}`, host && `bilety: ${host}`]
+      .filter(Boolean)
+      .join(' · ') || undefined
+  )
 }
 
 export function totalsLine(
@@ -86,7 +104,11 @@ export function totalsLine(
   if (!cards.some((c) => c.amounts?.length)) return undefined
   const t = totals(cards, rate, today, main)
   return [
-    formatAmount({ value: t.pln, currency: 'PLN' }),
+    formatAmount({
+      value: t.pln,
+      currency: 'PLN',
+      ...(t.plnMax !== undefined && { max: t.plnMax }),
+    }),
     t.main && `≈ ${formatAmount(t.main)}`,
     ...t.unconverted.map((a: Amount) => `+ ${formatAmount(a)} (bez kursu)`),
   ]
@@ -174,7 +196,7 @@ export function exportHtml(
       const cards = s.cards.length
         ? s.cards
             .map(
-              ({ card, blocks, files }) => `<article class="t-${card.type}">
+              ({ card, blocks, files }) => `<article class="t-${e(card.type)}">
 <h3>${e(card.title || 'bez tytułu')}</h3>
 <p class="meta"><span class="type">${e(CARD_TYPE_LABELS[card.type])}</span>${cardMeta(card)
                 .map((x) => ` · ${e(x)}`)

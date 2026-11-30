@@ -238,7 +238,7 @@ function AxisPreview({
               {card.location?.name && ` · ⌖ ${card.location.name}`}
             </span>
           </span>
-          <AmountBadge amounts={card.amounts} />
+          <AmountBadge amounts={card.amounts} date={card.date} />
           {card.status && <StatusMark status={card.status} />}
         </button>
         {card.status === 'missing' && (

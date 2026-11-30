@@ -1,16 +1,24 @@
 'use client'
 
 import {
+  bookingStale,
+  bookingTodo,
   CARD_TYPE_LABELS,
   CARD_TYPES,
   type CardSnapshot,
   cardsOf,
   contentOf,
   daysBetween,
+  duplicateOf,
   type EditableCardFields,
   formatShortDate,
   fragmentLines,
+  mergeCards,
   moveToIdeas,
+  openingProblem,
+  openingStale,
+  openingSummary,
+  todayLocal,
   trashCard,
   updateCard,
 } from '@planer/core'
@@ -18,6 +26,7 @@ import type { Editor } from '@tiptap/react'
 import { ChevronDown, ChevronRight, Lightbulb, Pin, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { askChat } from '@/components/ai/chat-panel'
 import { AmountBadge } from '@/components/amounts'
 import { CardAttachments } from '@/components/attachments/card-attachments'
 import { askText } from '@/components/confirm-dialog'
@@ -31,6 +40,7 @@ import { CardEditor } from './card-editor'
 import { CardSections, Section } from './card-fields'
 import { FormatToolbar, useKeyboardInset } from './format-toolbar'
 import { LinkPreviewBlock } from './link-preview'
+import { OpeningMark } from './opening-mark'
 import { TYPE_STYLE } from './type-style'
 import { AddVariantChip, VariantBar } from './variant-bar'
 
@@ -328,9 +338,12 @@ export function CardSheet({
           >
             {card.amounts.length > 0 && (
               <Section label="koszt">
-                <AmountBadge amounts={card.amounts} className="self-start" />
+                <AmountBadge amounts={card.amounts} date={card.date} className="self-start" />
               </Section>
             )}
+            <OpeningSection card={card} />
+            <BookingSection card={card} />
+            <DuplicateSection card={card} />
             <section className="island overflow-hidden">
               <CardAttachments cardId={cardId} />
             </section>
@@ -446,5 +459,136 @@ function SaveAsTemplate({ card, editor }: { card: CardSnapshot; editor: Editor |
           ? '● nie udało się zapisać szablonu'
           : 'zapisz jako szablon ›'}
     </button>
+  )
+}
+
+/**
+ * Godziny otwarcia karty: sprawdzone przez AI i zapisane na niej, z etykietą, gdy godzina karty nie
+ * gra. Bez godzin — jedno dotknięcie wysyła pytanie do czatu (sprawdzi stronę obiektu).
+ */
+function OpeningSection({ card }: { card: CardSnapshot }) {
+  const place = card.location?.name ?? card.title
+  if (!card.opening)
+    return card.type === 'sight' || card.type === 'food' ? (
+      <Section label="godziny otwarcia">
+        <button
+          type="button"
+          onClick={() => askChat(`sprawdź godziny otwarcia: ${place}`)}
+          className="press self-start rounded-small border border-accent px-2 py-1 text-xs font-bold text-accent"
+        >
+          sprawdź w sieci ›
+        </button>
+      </Section>
+    ) : null
+  const problem = openingProblem(card)
+  const stale = openingStale(card.opening)
+  return (
+    <Section label="godziny otwarcia">
+      <p className="text-sm">{openingSummary(card.opening)}</p>
+      {card.opening.note && <p className="text-xs text-muted">{card.opening.note}</p>}
+      {problem && <OpeningMark card={card} className="self-start" />}
+      {stale && (
+        <button
+          type="button"
+          onClick={() => askChat(`sprawdź godziny otwarcia: ${place}`)}
+          className="press self-start rounded-small border border-amber px-2 py-1 text-xs font-bold text-amber"
+        >
+          sprawdzone dawno — sprawdź ponownie ›
+        </button>
+      )}
+      <p className="flex items-center gap-2 text-2xs text-subtle">
+        sprawdzone {formatShortDate(card.opening.checkedAt.slice(0, 10))}
+        {card.opening.source && (
+          <a
+            href={card.opening.source}
+            target="_blank"
+            rel="noreferrer"
+            className="text-accent underline"
+          >
+            strona ›
+          </a>
+        )}
+      </p>
+    </Section>
+  )
+}
+
+/**
+ * Druga karta o tym samym tytule albo miejscu: scalenie dokłada jej treść, puste pola i pliki, a ją
+ * samą wyrzuca do kosza. Odwracalne, więc od razu i z „cofnij” — bez okna potwierdzenia.
+ */
+function DuplicateSection({ card }: { card: CardSnapshot }) {
+  const { doc } = useTrip()
+  const cards = useCards()
+  const twin = duplicateOf(card, cards)
+  if (!twin) return null
+  const when = twin.date ? formatShortDate(twin.date) : 'pomysł'
+  return (
+    <Section label="duplikat">
+      <p className="text-xs text-muted">
+        {twin.title || 'bez tytułu'} · {when}
+      </p>
+      <button
+        type="button"
+        onClick={() =>
+          withUndo(doc, 'karty scalone', () => {
+            mergeCards(doc, card.id, twin.id)
+          })
+        }
+        className="press self-start rounded-small border border-accent px-2 py-1 text-xs font-bold text-accent"
+      >
+        scal w tę kartę ›
+      </button>
+      <p className="text-2xs text-subtle">
+        treść, miejsce, godziny i pliki trafią tutaj; druga karta pójdzie do kosza
+      </p>
+    </Section>
+  )
+}
+
+/**
+ * Rezerwacja karty: czy trzeba bilet, gdzie go kupić i do kiedy. Sprawdza to AI razem z godzinami
+ * otwarcia; „zarezerwowane” zdejmuje się tu samym statusem karty, więc tu jest tylko droga do kasy.
+ */
+function BookingSection({ card }: { card: CardSnapshot }) {
+  const place = card.location?.name ?? card.title
+  const booking = card.booking
+  if (!booking) return null
+  const todo = bookingTodo(card, todayLocal())
+  const host = booking.url ? new URL(booking.url).host.replace(/^www\./, '') : undefined
+  return (
+    <Section label="rezerwacja">
+      {booking.required ? (
+        <p className={cx('text-sm', todo?.late && 'text-red')}>
+          {todo ? todo.label : 'zarezerwowane'}
+          {todo?.late && ' — termin minął'}
+        </p>
+      ) : (
+        <p className="text-sm text-muted">bilet niepotrzebny</p>
+      )}
+      {booking.note && <p className="text-xs text-muted">{booking.note}</p>}
+      {booking.url && (
+        <a
+          href={booking.url}
+          target="_blank"
+          rel="noreferrer"
+          className="press self-start rounded-small border border-accent px-2 py-1 text-xs font-bold text-accent"
+        >
+          bilety na {host} ›
+        </a>
+      )}
+      <p className="text-2xs text-subtle">
+        sprawdzone {formatShortDate(booking.checkedAt.slice(0, 10))}
+      </p>
+      {bookingStale(booking) && (
+        <button
+          type="button"
+          onClick={() => askChat(`sprawdź godziny otwarcia i bilety: ${place}`)}
+          className="press self-start rounded-small border border-amber px-2 py-1 text-xs font-bold text-amber"
+        >
+          sprawdzone dawno — sprawdź ponownie ›
+        </button>
+      )}
+    </Section>
   )
 }

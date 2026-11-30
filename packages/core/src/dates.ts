@@ -4,7 +4,10 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/
 const ISO_TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 
 export function isIsoDate(value: unknown): value is string {
-  return typeof value === 'string' && ISO_DATE.test(value) && !Number.isNaN(Date.parse(value))
+  if (typeof value !== 'string' || !ISO_DATE.test(value)) return false
+  // V8 przyjmuje dzień do 31 w każdym miesiącu („2027-02-30” → 2 marca) — sprawdzamy w obie strony.
+  const ms = Date.parse(`${value}T00:00:00Z`)
+  return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === value
 }
 
 export function isIsoTime(value: unknown): value is string {

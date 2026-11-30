@@ -1,4 +1,11 @@
-import { CARD_TYPE_LABELS, type CardSnapshot, placeLine, type Sky } from '@planer/core'
+import {
+  bookingTodo,
+  CARD_TYPE_LABELS,
+  type CardSnapshot,
+  placeLine,
+  type Sky,
+  todayLocal,
+} from '@planer/core'
 import { Paperclip } from 'lucide-react'
 import { memo, useRef, useState } from 'react'
 import { AmountBadge } from '@/components/amounts'
@@ -6,6 +13,7 @@ import { cx } from '@/components/ui'
 import { SkyLayer } from '@/components/weather'
 import { fieldsSummary } from './card-fields'
 import { OffMapMark } from './off-map-mark'
+import { OpeningMark } from './opening-mark'
 import { StatusMark } from './status-mark'
 import { TYPE_STYLE } from './type-style'
 import { VariantBadge } from './variant-badge'
@@ -127,8 +135,9 @@ function CardTileView({
           </span>
           {card.skipped && <span className="shrink-0 text-xs text-subtle">pominięta</span>}
           <span className="ml-auto flex shrink-0 items-center gap-2 self-center">
-            <AmountBadge amounts={card.amounts ?? []} plain />
+            <AmountBadge amounts={card.amounts ?? []} date={card.date} plain />
             {card.status && <StatusMark status={card.status} inline />}
+            <OpeningMark card={card} />
             <OffMapMark card={card} />
           </span>
           {card.pinned && (
@@ -156,9 +165,12 @@ export function CardMetaLine({
   files: number
 }) {
   const domain = card.linkPreview?.url && hostOf(card.linkPreview.url)
+  // Termin biletu widać od razu w wierszu; sam link jest w karcie, bo tu dotknięcie ją otwiera.
+  const booking = bookingTodo(card, todayLocal())
   const parts = [
     summary,
     placeLine(card) && `⌖ ${placeLine(card)}`,
+    booking?.label.startsWith('bilety') && booking.label,
     domain && `↗ ${domain}`,
   ].filter(Boolean)
   if (!parts.length && !files) return null

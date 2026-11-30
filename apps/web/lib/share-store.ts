@@ -1,6 +1,8 @@
 // Udostępnienia w IndexedDB, wspólne dla service workera i strony (bez Reacta i Next):
-//   pending — dane z „Udostępnij → Planer”, czekają na wybór wyjazdu,
-//   outbox  — wybrane, czekają na wysłanie (offline: do powrotu sieci).
+//   pending   — dane z „Udostępnij → Planer”, czekają na wybór wyjazdu,
+//   outbox    — wybrane, czekają na wysłanie (offline: do powrotu sieci),
+//   imports   — pliki do odczytania przez AI,
+//   questions — pytania do czatu zadane bez zasięgu.
 
 export type PendingShare = {
   id: string
@@ -21,6 +23,14 @@ export type OutboxShare = {
   createdAt: number
 }
 
+/** Pytanie do czatu zadane bez zasięgu — poleci, gdy sieć wróci. */
+export type ChatQuestion = {
+  id: string
+  tripId: string
+  text: string
+  createdAt: number
+}
+
 /** Plik do importu AI (zdjęcie, PDF) — czeka na sieć, potem upload → szkic karty. */
 export type ImportJob = {
   id: string
@@ -33,11 +43,16 @@ export type ImportJob = {
   attempts?: number
 }
 
-type Stores = { pending: PendingShare; outbox: OutboxShare; imports: ImportJob }
+type Stores = {
+  pending: PendingShare
+  outbox: OutboxShare
+  imports: ImportJob
+  questions: ChatQuestion
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('planer-share', 2)
+    const req = indexedDB.open('planer-share', 3)
     req.onupgradeneeded = (event) => {
       const db = req.result
       if (event.oldVersion < 1) {
@@ -45,6 +60,7 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore('outbox', { keyPath: 'clientKey' })
       }
       if (event.oldVersion < 2) db.createObjectStore('imports', { keyPath: 'id' })
+      if (event.oldVersion < 3) db.createObjectStore('questions', { keyPath: 'id' })
     }
     req.onsuccess = () => resolve(req.result)
     req.onerror = () => reject(req.error)

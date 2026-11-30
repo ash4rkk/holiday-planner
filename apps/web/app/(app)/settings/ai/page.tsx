@@ -3,15 +3,25 @@ import { Sparkles } from 'lucide-react'
 import { connection } from 'next/server'
 import { SETTINGS_BACK } from '@/components/settings/settings-row'
 import { TopBar } from '@/components/top-bar'
-import { MONTHLY_BUDGET_PLN, spentThisMonthPln } from '@/lib/ai/budget'
+import { MONTHLY_BUDGET_PLN, spentByKindThisMonth, spentThisMonthPln } from '@/lib/ai/budget'
 import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 
 // Ustawienia czytają bazę przy każdym wejściu — wejście może chwilę poczekać (bez szkieletu).
 export const instant = false
 
+const KIND_LABELS: Record<string, string> = {
+  chat: 'czat',
+  import: 'import zdjęć i PDF-ów',
+  place: 'nazwy miejsc',
+}
+
 export default async function AiSettingsPage() {
   await connection()
-  const spent = await spentThisMonthPln().catch(() => 0)
+  const [spent, byKind] = await Promise.all([
+    spentThisMonthPln().catch(() => 0),
+    spentByKindThisMonth().catch(() => []),
+  ])
+  const cacheRead = byKind.reduce((sum, k) => sum + k.cacheRead, 0)
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-1">
       <TopBar title="AI" back={SETTINGS_BACK} />
@@ -32,6 +42,26 @@ export default async function AiSettingsPage() {
                   style={{ width: `${Math.min(100, (spent / MONTHLY_BUDGET_PLN) * 100)}%` }}
                 />
               </div>
+              {byKind.length > 0 && (
+                <ul className="mt-3 flex flex-col gap-1 text-xs">
+                  {byKind.map((k) => (
+                    <li key={k.kind} className="flex items-baseline gap-2">
+                      <span className="flex-1 text-muted">{KIND_LABELS[k.kind] ?? k.kind}</span>
+                      <span className="text-subtle">
+                        {k.calls} {k.calls === 1 ? 'raz' : 'razy'}
+                      </span>
+                      <span className="font-bold tabular-nums">
+                        {formatAmount({ value: Math.round(k.pln * 100) / 100, currency: 'PLN' })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {cacheRead > 0 && (
+                <p className="mt-2 text-xs text-subtle">
+                  z pamięci podręcznej: {Math.round(cacheRead / 1000)} tys. tokenów (taniej 20×)
+                </p>
+              )}
               <p className="mt-2 text-xs text-subtle">
                 model {AI_MODEL} · po przekroczeniu limitu AI wyłącza się do końca miesiąca
               </p>

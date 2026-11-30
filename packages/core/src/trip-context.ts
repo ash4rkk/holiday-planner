@@ -9,6 +9,7 @@ import {
   variantsByMain,
 } from './cards'
 import { formatDateSpan, formatDayHeader } from './dates'
+import { openingProblem, openingStale, openingSummary } from './opening'
 import {
   cardsOf,
   contentOf,
@@ -37,7 +38,9 @@ function cardBlock(
   lines: string[],
   files: { id: string; name: string; mime: string }[],
   maxLines: number,
+  twin?: string,
 ): string {
+  const problem = openingProblem(card)
   const meta = [
     card.time && `godz. ${card.time}`,
     arrivalLabel(card) && `przyjazd ${card.endTime}${card.endDate ? ` (${card.endDate})` : ''}`,
@@ -54,6 +57,12 @@ function cardBlock(
     card.amounts?.length && `kwoty: ${sumByCurrency(card.amounts).map(formatAmount).join(' + ')}`,
     card.linkPreview?.url && `link: ${card.linkPreview.url}`,
     card.pinned && 'przypięta',
+    card.opening &&
+      `otwarte: ${openingSummary(card.opening)}${openingStale(card.opening) ? ' (sprawdzone dawno — warto sprawdzić ponownie)' : ''}`,
+    card.opening?.note,
+    // Kolizję z godzinami liczy aplikacja — model ma ją widzieć, a nie wyliczać od nowa.
+    problem && `uwaga: ${problem.label}`,
+    twin && `duplikat: card:${twin}`,
   ].filter(Boolean)
   const body = lines.slice(1, 1 + maxLines)
   const out = [
@@ -82,9 +91,24 @@ export function tripContext(
   const groups = groupCardsByDay(cards, trip)
   const variants = variantsByMain(cards)
 
+  // Te same miejsca albo tytuły w dwóch kartach: model ma o tym wiedzieć, zamiast opisywać obie.
+  const twins = new Map<string, string>()
+  const seen = new Map<string, string>()
+  for (const c of cards) {
+    for (const key of [c.title, c.location?.name].filter(Boolean)) {
+      const plain = (key as string).normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
+      if (!plain) continue
+      const first = seen.get(plain)
+      if (first && first !== c.id) {
+        twins.set(c.id, first)
+        twins.set(first, c.id)
+      } else seen.set(plain, c.id)
+    }
+  }
+
   const render = (maxLines: number) => {
     const one = (c: CardSnapshot) =>
-      cardBlock(c, linesOf.get(c.id) ?? [], filesOf.get(c.id) ?? [], maxLines)
+      cardBlock(c, linesOf.get(c.id) ?? [], filesOf.get(c.id) ?? [], maxLines, twins.get(c.id))
     const block = (c: CardSnapshot) => {
       const options = variants.get(c.id)
       if (!options) return one(c)

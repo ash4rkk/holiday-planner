@@ -1,6 +1,6 @@
 import { type BriefingSettings, DEFAULT_BRIEFING } from './briefing'
 import type { CardType } from './cards'
-import { appSettings, eq, getDb } from './db'
+import { appSettings, eq, getDb, sql } from './db'
 import { HOLIDAY_REGIONS, type HolidayRegion } from './holidays'
 import type { LeaveRegions } from './leave-paint'
 import { DEFAULT_PACKING_DAYS, MAX_PACKING_DAYS } from './packing'
@@ -91,11 +91,25 @@ export async function briefingSentFor(tripId: string): Promise<string | undefine
   return row?.value as string | undefined
 }
 
-export async function markBriefingSent(tripId: string, date: string): Promise<void> {
-  await getDb()
+/**
+ * Zajmuje podsumowanie na `date`; true tylko dla procesu, który zapisał je pierwszy. Sprawdzenie
+ * i zapis w jednym upsercie — osobne „odczytaj, potem zapisz” przepuszczało dwa workery naraz.
+ */
+export async function markBriefingSent(tripId: string, date: string): Promise<boolean> {
+  const rows = await claimBriefingQuery(tripId, date)
+  return rows.length > 0
+}
+
+export function claimBriefingQuery(tripId: string, date: string) {
+  return getDb()
     .insert(appSettings)
     .values({ key: briefingSentKey(tripId), value: date })
-    .onConflictDoUpdate({ target: appSettings.key, set: { value: date, updatedAt: new Date() } })
+    .onConflictDoUpdate({
+      target: appSettings.key,
+      set: { value: date, updatedAt: new Date() },
+      setWhere: sql`${appSettings.value} is distinct from to_jsonb(${date}::text)`,
+    })
+    .returning({ key: appSettings.key })
 }
 
 // ---------- planer urlopów ----------
@@ -127,4 +141,24 @@ export async function setLeaveRegions(byPerson: Record<string, HolidayRegion>): 
     .insert(appSettings)
     .values({ key: LEAVE_KEY, value: clean })
     .onConflictDoUpdate({ target: appSettings.key, set: { value: clean, updatedAt: new Date() } })
+}
+
+// ---------- powiadomienie o gotowej odpowiedzi AI ----------
+
+const AI_PUSH_KEY = 'ai-push'
+
+/** Czy wysyłać push, gdy odpowiedź czatu dokończyła się już bez otwartego czatu. */
+export async function getAiPushEnabled(): Promise<boolean> {
+  const [row] = await getDb()
+    .select({ value: appSettings.value })
+    .from(appSettings)
+    .where(eq(appSettings.key, AI_PUSH_KEY))
+  return row?.value === undefined ? true : Boolean(row.value)
+}
+
+export async function setAiPushEnabled(value: boolean): Promise<void> {
+  await getDb()
+    .insert(appSettings)
+    .values({ key: AI_PUSH_KEY, value })
+    .onConflictDoUpdate({ target: appSettings.key, set: { value, updatedAt: new Date() } })
 }

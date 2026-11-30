@@ -2,7 +2,7 @@ import { and, eq, inArray, ne } from 'drizzle-orm'
 import webpush from 'web-push'
 import { getDb, pushSubscriptions, users } from './db'
 import { logEvent } from './events'
-import { isPushEndpoint } from './push-endpoint'
+import { clipPayload, isPushEndpoint, pushTopic } from './push-endpoint'
 
 // Wysyłka Web Push (VAPID) — wspólna dla workera (przypomnienia) i serwera sync (zmiany).
 
@@ -62,8 +62,8 @@ export async function sendPush(
       try {
         await webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-          JSON.stringify(payload),
-          { TTL: 6 * 60 * 60, urgency: 'high', topic: payload.tag?.slice(0, 32) },
+          JSON.stringify(clipPayload(payload)),
+          { TTL: 6 * 60 * 60, urgency: 'high', topic: pushTopic(payload.tag) },
         )
         sent++
       } catch (error) {

@@ -2,6 +2,8 @@ import 'server-only'
 import { randomBytes } from 'node:crypto'
 import { and, eq, getDb, isNull, shareLinks, type Trip, trips } from '@planer/core/db'
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
 /** Aktywny link wyjazdu (najwyżej jeden). */
 export async function activeShareLink(tripId: string): Promise<string | undefined> {
   const [row] = await getDb()
@@ -26,6 +28,7 @@ export async function createShareLink(tripId: string, userId: string): Promise<s
 }
 
 export async function revokeShareLinks(tripId: string) {
+  if (!UUID.test(tripId)) return
   await getDb()
     .update(shareLinks)
     .set({ revokedAt: new Date() })

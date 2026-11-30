@@ -3,14 +3,15 @@
 import {
   CARD_TYPE_LABELS,
   type CardSnapshot,
-  formatAmount,
   formatShortDate,
   placeLine,
   sumByCurrency,
 } from '@planer/core'
 import { Paperclip } from 'lucide-react'
+import { AmountBadge } from '@/components/amounts'
 import { fieldsSummary } from '@/components/card/card-fields'
 import { OffMapMark } from '@/components/card/off-map-mark'
+import { OpeningMark } from '@/components/card/opening-mark'
 import { StatusMark } from '@/components/card/status-mark'
 import { TYPE_STYLE } from '@/components/card/type-style'
 import { cx } from '@/components/ui'
@@ -90,12 +91,11 @@ export function CardFace({
           )}
         >
           {amounts.length > 0 && (
-            <span className="shrink-0 font-bold text-text tabular-nums">
-              {amounts.map(formatAmount).join(' + ')}
-            </span>
+            <AmountBadge amounts={card.amounts ?? []} date={card.date} plain className="text-xs" />
           )}
           {amounts.length > 0 && card.status && <span aria-hidden="true">·</span>}
           {card.status && <StatusMark status={card.status} inline />}
+          <OpeningMark card={card} />
           {when && (amounts.length > 0 || card.status) && <span aria-hidden="true">·</span>}
           {when && <span className="shrink-0">{when}</span>}
           {files > 0 && (

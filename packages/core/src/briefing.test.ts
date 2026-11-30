@@ -88,3 +88,33 @@ describe('niebo nad kartami', () => {
     expect([61, 80, 94].some(isStormCode)).toBe(false)
   })
 })
+
+describe('niebo i deszcz przy złym czasie trwania (BUGS.md #17)', () => {
+  it('Infinity i ogromny czas trwania nie zawieszają pętli po godzinach', () => {
+    const card = (id: string, durationMin: number) =>
+      ({
+        id,
+        type: 'sight',
+        date: '2027-07-14',
+        time: '10:00',
+        durationMin,
+        title: id,
+        preview: '',
+        amounts: [],
+        attachmentIds: [],
+        pinned: false,
+        x: 0,
+        y: 0,
+        w: 260,
+        h: 160,
+        createdAt: '',
+        updatedAt: '',
+      }) as CardSnapshot
+    const cards = [card('a', Number.POSITIVE_INFINITY), card('b', 1e12)]
+    const hours = [{ hour: 23, wet: true, storm: false }]
+    // Infinity to śmieć → domyślna godzina (10–11); 1e12 kończy się o północy, więc łapie 23:00.
+    expect(cardSkies(cards, '2027-07-14', hours).get('a')).toBeUndefined()
+    expect(cardSkies(cards, '2027-07-14', hours).get('b')).toBe('rain')
+    expect(cardsInRain(cards, '2027-07-14', ['23']).map((c) => c.id)).toEqual(['b'])
+  })
+})

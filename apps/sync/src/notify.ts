@@ -1,4 +1,4 @@
-import { readCards } from '@planer/core'
+import { readCards, serialByKey } from '@planer/core'
 import { eq, getDb, trips, users } from '@planer/core/db'
 import { logEvent } from '@planer/core/events'
 import { sendPush } from '@planer/core/push'
@@ -22,6 +22,7 @@ async function tripInfo(tripId: string) {
 }
 
 const reminderTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const serial = serialByKey()
 
 /** Przelicza przypomnienia wyjazdu z dokumentu (z opóźnieniem, żeby nie pisać przy każdym znaku). */
 export function scheduleReminders(tripId: string, doc: Y.Doc) {
@@ -30,14 +31,22 @@ export function scheduleReminders(tripId: string, doc: Y.Doc) {
     tripId,
     setTimeout(() => {
       reminderTimers.delete(tripId)
-      void (async () => {
+      // Po kolei per wyjazd: stan dokumentu czytamy dopiero w swojej kolejce, więc ostatnie
+      // przeliczenie zawsze ma najnowszy stan i nic go nie nadpisze starszym.
+      void serial(tripId, async () => {
         const trip = await tripInfo(tripId)
         if (!trip) return
         await replaceReminders(
           tripId,
-          computeReminders(readCards(doc), trip.title, trip.timezone, await getReminderDefaults()),
+          computeReminders(
+            readCards(doc),
+            trip.title,
+            trip.timezone,
+            await getReminderDefaults(),
+            new Date(),
+          ),
         )
-      })().catch((e) => logEvent('warn', 'sync', `przypomnienia: ${String(e)}`))
+      }).catch((e) => logEvent('warn', 'sync', `przypomnienia: ${String(e)}`))
     }, REMINDERS_DEBOUNCE_MS),
   )
 }

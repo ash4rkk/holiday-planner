@@ -113,6 +113,7 @@ const isEmpty = (b: Block) => b.kind === 'p' && !b.inline.some((i) => i.text.tri
 
 /** Bloki treści bez pustych akapitów (Tiptap trzyma pusty akapit na końcu dokumentu). */
 export function fragmentBlocks(fragment: Y.XmlFragment): Block[] {
+  if (!(fragment instanceof Y.XmlFragment)) return []
   return blocksOf(fragment).filter((b) => !isEmpty(b))
 }
 

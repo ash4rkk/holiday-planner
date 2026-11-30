@@ -9,6 +9,8 @@ export const ICS_MAX_BYTES = 5 * 1024 * 1024
 /** Najwięcej wystąpień z jednego kalendarza — chroni bazę przed kalendarzem „co minutę”. */
 export const MAX_OCCURRENCES = 5000
 const MAX_PER_EVENT = 1500
+/** Kroki iteratora na wydarzenie (także przed oknem): ~100 lat codziennie. */
+const MAX_STEPS_PER_EVENT = 40_000
 
 export interface IcsWindow {
   from: string
@@ -45,7 +47,8 @@ export function localDateTime(ms: number, timeZone: string): { date: string; tim
 const pad = (n: number) => String(n).padStart(2, '0')
 
 function toLocal(t: ICAL.Time, timeZone: string): { date: string; time: string | null } {
-  const date = `${t.year}-${pad(t.month)}-${pad(t.day)}`
+  // Rok zawsze 4 cyfry: „0202” (literówka w kalendarzu) dawał „202-05-10” i RangeError w addDays.
+  const date = `${String(t.year).padStart(4, '0')}-${pad(t.month)}-${pad(t.day)}`
   if (t.isDate) return { date, time: null }
   // Czas „pływający” (bez strefy) bierzemy tak, jak jest zapisany.
   if (!t.zone || t.zone === ICAL.Timezone.localTimezone) {
@@ -157,11 +160,19 @@ export function parseIcs(text: string, window: IcsWindow, timeZone = 'Europe/War
       continue
     }
     const it = ev.iterator()
+    // Limit liczy tylko wystąpienia w oknie — seria codzienna sprzed lat nie może się urwać,
+    // zanim do niego dojdzie. Osobny limit kroków chroni przed serią „co minutę”.
     let n = 0
+    let steps = 0
     for (let next = it.next(); next; next = it.next()) {
-      if (next.compare(to) > 0 || ++n > MAX_PER_EVENT) break
+      if (next.compare(to) > 0) break
+      if (++steps > MAX_STEPS_PER_EVENT || n >= MAX_PER_EVENT) {
+        truncated = true
+        break
+      }
       const d = ev.getOccurrenceDetails(next)
       if (d.endDate.compare(from) < 0) continue
+      n++
       if (cancelled(d.item)) continue
       push(occurrence(uid, d.item.summary ?? '', d.startDate, d.endDate, timeZone, colorOf(d.item)))
     }

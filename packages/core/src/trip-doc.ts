@@ -5,6 +5,7 @@ import {
   byDayPlace,
   CARD_SIZE,
   CARD_STATUSES,
+  CARD_TYPES,
   type CardFields,
   type CardSnapshot,
   type CardStatus,
@@ -13,7 +14,8 @@ import {
   GRID,
   TRASH_DAYS,
 } from './cards'
-import { addDays, dateRange, daysBetween } from './dates'
+import { addDays, dateRange, daysBetween, isIsoDate, isIsoTime } from './dates'
+import { yMapEntries, yMapValues } from './ymap'
 
 // Dokument Yjs wyjazdu (docs/plan.md, „Dokument Yjs wyjazdu”):
 //   cards:  Y.Map<cardId, Y.Map>  — pola CardFields + `content: Y.XmlFragment`
@@ -26,12 +28,16 @@ const DAY_STACK_GAP = GRID * 3
 /** Miejsce pod kartami danego dnia na Tablicy — inaczej obrys dnia rozjechałby się po całej planszy. */
 function daySlot(doc: Y.Doc, date: string, except?: string): { x: number; y: number } | undefined {
   let slot: { x: number; y: number } | undefined
-  for (const [id, card] of cardsOf(doc).entries()) {
+  for (const [id, card] of yMapEntries(cardsOf(doc))) {
     // Noclegi są belką nad dniami, nie miejscem w kolumnie.
     if (id === except || card.get('date') !== date || card.get('deletedAt')) continue
     if (card.get('type') === 'stay') continue
-    const y = (card.get('y') as number) + ((card.get('h') as number) ?? CARD_SIZE.h) + DAY_STACK_GAP
-    if (!slot || y > slot.y) slot = { x: card.get('x') as number, y }
+    const x = coord(card.get('x'))
+    const top = coord(card.get('y'))
+    // Pozycja spoza liczb (dokument od klienta) nie może wyznaczyć miejsca nowej karty.
+    if (x === undefined || top === undefined) continue
+    const y = top + (coord(card.get('h')) ?? CARD_SIZE.h) + DAY_STACK_GAP
+    if (!slot || y > slot.y) slot = { x, y }
   }
   return slot
 }
@@ -41,32 +47,47 @@ function daySlot(doc: Y.Doc, date: string, except?: string): { x: number; y: num
  * rozjechała. Dzień ułożony ręcznie (karty w różnych miejscach albo w ramkach) zostaje bez zmian.
  */
 function tidyDay(doc: Y.Doc, date: string) {
-  const day = [...cardsOf(doc).values()]
+  const day = yMapValues(cardsOf(doc))
     .filter((c) => c.get('date') === date && !c.get('deletedAt') && c.get('type') !== 'stay')
     .map((card) => ({
       card,
-      time: card.get('time') as string | undefined,
-      createdAt: card.get('createdAt') as string,
+      time: str(card.get('time')),
+      createdAt: str(card.get('createdAt')) ?? '',
       pinned: card.get('pinned') as boolean | undefined,
-      x: card.get('x') as number,
-      y: card.get('y') as number,
-      h: (card.get('h') as number) ?? CARD_SIZE.h,
+      x: coord(card.get('x')),
+      y: coord(card.get('y')),
+      h: coord(card.get('h')) ?? CARD_SIZE.h,
     }))
     .sort(byDayPlace)
-  const xs = day.map((c) => c.x)
+  // Karta z pozycją spoza liczb: bez układania, inaczej NaN trafiłby do `y` całego dnia.
+  if (day.some((c) => c.x === undefined || c.y === undefined)) return
+  const xs = day.map((c) => c.x as number)
   if (Math.max(...xs) - Math.min(...xs) >= CARD_SIZE.w / 2) return
   if (day.some((c) => c.card.get('frameId'))) return
-  if (day.every((c, i) => !i || c.y > (day[i - 1] as (typeof day)[number]).y)) return
+  if (
+    day.every((c, i) => !i || (c.y as number) > ((day[i - 1] as (typeof day)[number]).y as number))
+  )
+    return
 
-  let y = Math.min(...day.map((c) => c.y))
+  let y = Math.min(...day.map((c) => c.y as number))
   for (const c of day) {
     c.card.set('y', y)
     y += c.h + DAY_STACK_GAP
   }
 }
 
+/** Współrzędna z dokumentu: skończona liczba albo undefined. */
+const coord = (v: unknown): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) ? v : undefined
+
 export function cardsOf(doc: Y.Doc): Y.Map<CardMap> {
   return doc.getMap<CardMap>('cards')
+}
+
+/** Karta po id, tylko gdy to Y.Map (id z `variantOf` pochodzi wprost z dokumentu). */
+export function cardMap(doc: Y.Doc, id: string): CardMap | undefined {
+  const card = cardsOf(doc).get(id)
+  return card instanceof Y.Map ? card : undefined
 }
 
 /** Dokument wyjazdu z zapisanego stanu (`trip_docs.state`) — serwer, sync, worker. */
@@ -122,12 +143,18 @@ export function createCard(
   return id
 }
 
-/** Dopisuje akapity na końcu treści karty (zatwierdzona zmiana od AI, np. link do biletów). */
-export function appendCardText(doc: Y.Doc, id: string, text: string, now = new Date()) {
-  const card = cardsOf(doc).get(id)
-  if (!card) return
+/**
+ * Dopisuje akapity na końcu treści karty (zatwierdzona zmiana od AI, np. link do biletów).
+ * `false` = nie było gdzie dopisać (nie ma karty albo treść jest innego typu) — wtedy ten, kto woła,
+ * musi to pokazać, a nie napisać „zastosowano”.
+ */
+export function appendCardText(doc: Y.Doc, id: string, text: string, now = new Date()): boolean {
+  const card = cardMap(doc, id)
+  if (!card) return false
+  const content = contentOf(card)
+  // Treść innego typu (dokument od klienta) — nie ma gdzie dopisać.
+  if (!(content instanceof Y.XmlFragment)) return false
   doc.transact(() => {
-    const content = contentOf(card)
     for (const line of text.split('\n').filter((l) => l.trim())) {
       const paragraph = new Y.XmlElement('paragraph')
       const t = new Y.XmlText()
@@ -137,27 +164,30 @@ export function appendCardText(doc: Y.Doc, id: string, text: string, now = new D
     }
     card.set('updatedAt', now.toISOString())
   })
+  return true
 }
 
 /** Przenosi kartę na inny dzień; nocleg zachowuje długość. `undefined` = karta bez daty. */
 export function moveCardToDay(doc: Y.Doc, id: string, date: string | undefined) {
-  const card = cardsOf(doc).get(id)
+  const card = cardMap(doc, id)
   if (!card) return
-  const from = card.get('date') as string | undefined
-  const end = card.get('endDate') as string | undefined
-  const endDate = date && from && end ? addDays(date, daysBetween(from, end)) : undefined
+  // Pola wprost z dokumentu: zła data dawała NaN dni i RangeError w addDays przy przenoszeniu.
+  const from = card.get('date')
+  const end = card.get('endDate')
+  const endDate =
+    date && isIsoDate(from) && isIsoDate(end) ? addDays(date, daysBetween(from, end)) : undefined
   updateCard(doc, id, { date, endDate })
 }
 
-/** Zmienia pola karty; `undefined` usuwa pole (np. wyczyszczona data). */
+/** Zmienia pola karty; `undefined` usuwa pole (np. wyczyszczona data). `false` = nie ma takiej karty. */
 export function updateCard(
   doc: Y.Doc,
   id: string,
   patch: Partial<EditableCardFields>,
   now = new Date(),
-) {
-  const card = cardsOf(doc).get(id)
-  if (!card) return
+): boolean {
+  const card = cardMap(doc, id)
+  if (!card) return false
   doc.transact(() => {
     const slot = patch.date && patch.date !== card.get('date') && daySlot(doc, patch.date, id)
     const timeBefore = card.get('time')
@@ -175,10 +205,11 @@ export function updateCard(
     if (date && (slot || moved)) tidyDay(doc, date)
     card.set('updatedAt', now.toISOString())
   })
+  return true
 }
 
 export function trashCard(doc: Y.Doc, id: string, now = new Date()) {
-  const card = cardsOf(doc).get(id)
+  const card = cardMap(doc, id)
   if (!card) return
   doc.transact(() => {
     // Karta główna w koszu: miejsce w planie przejmuje najstarszy wariant, a po przywróceniu
@@ -190,7 +221,7 @@ export function trashCard(doc: Y.Doc, id: string, now = new Date()) {
 }
 
 export function restoreCard(doc: Y.Doc, id: string) {
-  const card = cardsOf(doc).get(id)
+  const card = cardMap(doc, id)
   if (card) doc.transact(() => card.delete('deletedAt'))
 }
 
@@ -204,7 +235,14 @@ export function undoable(
 ): { undo: () => void; dispose: () => void } {
   const origin = Symbol('undoable')
   // Karty, ramki, strzałki i lista pakowania: usunięcie ramki zmienia też karty, które w niej leżały.
-  const scope = [cardsOf(doc), doc.getMap('frames'), doc.getMap('edges'), doc.getMap('packing')]
+  // Załączniki też: scalanie duplikatów przepisuje plikom `cardId`, a „cofnij” ma to odwrócić.
+  const scope = [
+    cardsOf(doc),
+    doc.getMap('frames'),
+    doc.getMap('edges'),
+    doc.getMap('packing'),
+    doc.getMap('attachments'),
+  ]
   const manager = new Y.UndoManager(scope, {
     trackedOrigins: new Set([origin]),
     captureTimeout: 0,
@@ -230,7 +268,7 @@ export function undoable(
 export function purgeTrash(doc: Y.Doc, now = new Date(), days = TRASH_DAYS): number {
   const cards = cardsOf(doc)
   const limit = now.getTime() - days * 86_400_000
-  const stale = [...cards.entries()]
+  const stale = yMapEntries(cards)
     .filter(([, c]) => {
       const deletedAt = c.get('deletedAt')
       return typeof deletedAt === 'string' && Date.parse(deletedAt) < limit
@@ -240,7 +278,7 @@ export function purgeTrash(doc: Y.Doc, now = new Date(), days = TRASH_DAYS): num
     const edges = doc.getMap<Y.Map<unknown>>('edges')
     doc.transact(() => {
       for (const id of stale) cards.delete(id)
-      for (const [edgeId, edge] of [...edges.entries()]) {
+      for (const [edgeId, edge] of yMapEntries(edges)) {
         if (
           stale.includes(edge.get('from') as string) ||
           stale.includes(edge.get('to') as string)
@@ -255,8 +293,31 @@ export function purgeTrash(doc: Y.Doc, now = new Date(), days = TRASH_DAYS): num
 
 // ---------- odczyt ----------
 
+/** Napis z dokumentu albo undefined (pola od klienta mogą mieć dowolny typ). */
+export const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+
+/** Liczba minut z dokumentu: skończona i nie mniejsza niż `min` (inaczej brak pola). */
+const minutes = (v: unknown, min = 1): number | undefined =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min ? v : undefined
+
+/** Miejsce z dokumentu: obiekt z nazwą-napisem, inaczej brak (placeLine, eksport wołają .trim()). */
+function place(v: unknown): CardSnapshot['location'] {
+  if (!v || typeof v !== 'object') return undefined
+  const l = v as Record<string, unknown>
+  const num = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : undefined)
+  return {
+    name: str(l.name) ?? '',
+    ...(str(l.address) !== undefined && { address: str(l.address) }),
+    ...(num(l.lat) !== undefined && { lat: num(l.lat) }),
+    ...(num(l.lng) !== undefined && { lng: num(l.lng) }),
+    ...(str(l.mapsUrl) !== undefined && { mapsUrl: str(l.mapsUrl) }),
+  }
+}
+
 /** Linie tekstu treści: każdy blok z tekstem (akapit, nagłówek, punkt listy) to jedna linia. */
 export function fragmentLines(fragment: Y.XmlFragment | Y.XmlElement): string[] {
+  // Karta bez treści (pole `content` od klienta innego typu) nie może wywrócić readCards.
+  if (!(fragment instanceof Y.XmlFragment)) return []
   const lines: string[] = []
   const walk = (node: Y.XmlFragment | Y.XmlElement) => {
     let text = ''
@@ -293,6 +354,27 @@ export function readCard(id: string, card: CardMap): CardSnapshot {
   const preview = rest.map(withoutAmounts).filter(Boolean).join(' · ')
   return {
     ...fields,
+    // Typ z dokumentu (od klienta): nieznany wywracał eksport i etykiety (CARD_TYPE_LABELS[typ]).
+    type: CARD_TYPES.includes(fields.type) ? fields.type : 'note',
+    // Pola sortowane przez localeCompare: nie-napis z dokumentu wywracałby Listę, eksport i czat.
+    createdAt: str(fields.createdAt) ?? '',
+    // Zły format daty/godziny dawał „NaN:NaN” w dojazdach, a Temporal w workerze go odrzucał.
+    date: isIsoDate(fields.date) ? fields.date : undefined,
+    endDate: isIsoDate(fields.endDate) ? fields.endDate : undefined,
+    time: isIsoTime(fields.time) ? fields.time : undefined,
+    endTime: isIsoTime(fields.endTime) ? fields.endTime : undefined,
+    updatedAt: str(fields.updatedAt) ?? '',
+    deletedAt: str(fields.deletedAt),
+    variantOf: str(fields.variantOf),
+    frameId: str(fields.frameId),
+    x: coord(fields.x) ?? 0,
+    y: coord(fields.y) ?? 0,
+    w: coord(fields.w) ?? CARD_SIZE.w,
+    h: coord(fields.h) ?? CARD_SIZE.h,
+    durationMin: minutes(fields.durationMin),
+    arriveEarlyMin: minutes(fields.arriveEarlyMin, 0),
+    location: place(fields.location),
+    destination: place(fields.destination),
     status: currentStatus(fields.status as string | undefined),
     attachmentIds: fields.attachmentIds ?? [],
     pinned: fields.pinned ?? false,
@@ -304,7 +386,7 @@ export function readCard(id: string, card: CardMap): CardSnapshot {
 }
 
 export function readCards(doc: Y.Doc): CardSnapshot[] {
-  const cards = [...cardsOf(doc).entries()].map(([id, card]) => readCard(id, card))
+  const cards = yMapEntries(cardsOf(doc)).map(([id, card]) => readCard(id, card))
   // Wariant bez żywej karty głównej (np. po równoczesnych zmianach) wraca do pomysłów, nie znika.
   const mains = new Set(cards.filter((c) => !c.deletedAt && !c.variantOf).map((c) => c.id))
   return cards.map((c) =>
@@ -316,25 +398,25 @@ export function readCards(doc: Y.Doc): CardSnapshot[] {
 
 /** Żywe warianty karty, od najstarszego. */
 function variantIds(doc: Y.Doc, mainId: string): string[] {
-  return [...cardsOf(doc).entries()]
+  return yMapEntries(cardsOf(doc))
     .filter(([, c]) => c.get('variantOf') === mainId && !c.get('deletedAt'))
     .sort(([, a], [, b]) =>
-      (a.get('createdAt') as string).localeCompare(b.get('createdAt') as string),
+      (str(a.get('createdAt')) ?? '').localeCompare(str(b.get('createdAt')) ?? ''),
     )
     .map(([id]) => id)
 }
 
 /** Wariant zajmuje miejsce karty głównej w planie, a ona i reszta stają się jego wariantami. */
 function promote(doc: Y.Doc, id: string, mainId: string) {
-  const card = cardsOf(doc).get(id)
-  const main = cardsOf(doc).get(mainId)
+  const card = cardMap(doc, id)
+  const main = cardMap(doc, mainId)
   if (!card || !main) return
   for (const key of ['date', 'endDate', 'frameId', 'x', 'y']) {
     if (main.has(key)) card.set(key, main.get(key))
     else card.delete(key)
   }
   for (const key of ['date', 'endDate', 'frameId', 'variantChosen']) main.delete(key)
-  for (const other of cardsOf(doc).values()) {
+  for (const other of yMapValues(cardsOf(doc))) {
     if (other.get('variantOf') === mainId) other.set('variantOf', id)
   }
   main.set('variantOf', id)
@@ -344,12 +426,12 @@ function promote(doc: Y.Doc, id: string, mainId: string) {
 /** Karta staje się wariantem innej: traci dzień, a jej własne warianty idą razem z nią. */
 export function addVariant(doc: Y.Doc, id: string, target: string, now = new Date()) {
   const cards = cardsOf(doc)
-  const mainId = (cards.get(target)?.get('variantOf') as string | undefined) ?? target
-  const card = cards.get(id)
-  const main = cards.get(mainId)
+  const mainId = str(cardMap(doc, target)?.get('variantOf')) ?? target
+  const card = cardMap(doc, id)
+  const main = cardMap(doc, mainId)
   if (!card || !main || id === mainId) return
   doc.transact(() => {
-    for (const other of cards.values()) {
+    for (const other of yMapValues(cards)) {
       if (other.get('variantOf') === id) other.set('variantOf', mainId)
     }
     for (const key of ['date', 'endDate', 'frameId', 'variantChosen']) card.delete(key)
@@ -363,7 +445,7 @@ export function addVariant(doc: Y.Doc, id: string, target: string, now = new Dat
 
 /** Wybór: karta przejmuje miejsce w planie, a kolumna dnia układa się wg jej godziny. */
 export function chooseVariant(doc: Y.Doc, id: string, now = new Date()) {
-  const card = cardsOf(doc).get(id)
+  const card = cardMap(doc, id)
   if (!card) return
   doc.transact(() => {
     const mainId = card.get('variantOf') as string | undefined
@@ -380,7 +462,7 @@ export function chooseVariant(doc: Y.Doc, id: string, now = new Date()) {
  * wychodzi ze stosu.
  */
 export function moveToIdeas(doc: Y.Doc, id: string, now = new Date()) {
-  const card = cardsOf(doc).get(id)
+  const card = cardMap(doc, id)
   if (!card) return
   doc.transact(() => {
     if (card.get('variantOf')) detachVariant(doc, id, now)
@@ -392,13 +474,13 @@ export function moveToIdeas(doc: Y.Doc, id: string, now = new Date()) {
 
 /** Wyjmuje wariant ze stosu: wraca do pomysłów. */
 export function detachVariant(doc: Y.Doc, id: string, now = new Date()) {
-  const card = cardsOf(doc).get(id)
+  const card = cardMap(doc, id)
   const mainId = card?.get('variantOf') as string | undefined
   if (!card || !mainId) return
   doc.transact(() => {
     card.delete('variantOf')
     card.set('updatedAt', now.toISOString())
-    if (!variantIds(doc, mainId).length) cardsOf(doc).get(mainId)?.delete('variantChosen')
+    if (!variantIds(doc, mainId).length) cardMap(doc, mainId)?.delete('variantChosen')
   })
 }
 

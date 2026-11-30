@@ -75,8 +75,11 @@ const minutes = (time: string) => {
   const [h = 0, m = 0] = time.split(':').map(Number)
   return h * 60 + m
 }
-const clock = (total: number) =>
-  `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+// Pełne minuty: ułamkowy czas trwania z dokumentu dałby „10:30.5”, którego Temporal nie przyjmie.
+const clock = (raw: number) => {
+  const total = Math.round(raw)
+  return `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
 
 const point = (l?: CardLocation): LatLng | undefined =>
   l?.lat !== undefined && l.lng !== undefined ? { lat: l.lat, lng: l.lng } : undefined
@@ -218,7 +221,8 @@ export function legIsPast(
 
 /** Godzina przesunięta o minuty (HH:MM). */
 export function shiftClock(time: string, delta: number): string {
-  return clock((minutes(time) + delta + 1440) % 1440)
+  // Podwójne modulo: przesunięcie o więcej niż dobę wstecz (np. własny zapas karty) też daje HH:MM.
+  return clock((((minutes(time) + delta) % 1440) + 1440) % 1440)
 }
 
 /** Godzina zaokrąglona w górę do 5 minut — podpowiedź przy upuszczeniu karty na dzień. */

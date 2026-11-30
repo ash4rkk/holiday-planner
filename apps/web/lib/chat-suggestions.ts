@@ -21,10 +21,16 @@ export function chatSuggestions(trip: TripDates, cards: CardSnapshot[], today: s
     free && `co robić ${free === today ? 'dziś' : formatShortDate(free)}? ten dzień jest wolny`
   const booking = live.some((c) => c.status === 'missing') && 'co trzeba jeszcze zarezerwować?'
 
+  // Godziny otwarcia: karta po karcie klikałoby się długo, a przed wyjazdem to najlepsza pora.
+  const opening =
+    live.some((c) => (c.type === 'sight' || c.type === 'food') && c.date && !c.opening) &&
+    'sprawdź godziny otwarcia kart z planu'
+
   if (today < start)
     return [
       'czego brakuje w planie?',
       booking || 'co warto zarezerwować wcześniej?',
+      opening,
       freeDay,
       'ile wydamy łącznie?',
     ].filter((s): s is string => Boolean(s))

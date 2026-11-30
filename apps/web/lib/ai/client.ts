@@ -7,6 +7,12 @@ import Anthropic from '@anthropic-ai/sdk'
 
 export const AI_MODEL = process.env.ANTHROPIC_MODEL || 'claude-opus-5-5'
 
+/**
+ * Model do zadań jednozdaniowych (oryginalna nazwa miejsca): Haiku jest tu tak samo dobry, a tańszy
+ * o rząd wielkości. Czat i import zostają na modelu głównym — tam liczy się jakość.
+ */
+export const AI_MODEL_SMALL = process.env.ANTHROPIC_MODEL_SMALL || 'claude-haiku-5-5'
+
 /** Gdy model odmówi (klasyfikatory bezpieczeństwa), API samo ponawia na zapasowym modelu. */
 export function fallback(): { betas: Anthropic.Beta.AnthropicBeta[]; fallbacks: 'default' } {
   return { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }

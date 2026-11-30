@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { totals } from './amounts'
-import { isIdea } from './cards'
+import { type CardSnapshot, isIdea } from './cards'
 import { computeReminders } from './reminders'
 import {
   cardsOf,
@@ -253,5 +253,97 @@ describe('przypięte w dniu', () => {
     expect(g.pinned.map((c) => c.id)).toEqual([note])
     // Na Liście dzień zostaje wg godziny; przypięte rysuje widok.
     expect(g.days[0]?.cards.map((c) => c.id)).toEqual([a, b])
+  })
+})
+
+describe('pola z dokumentu bez typu (BUGS.md #15)', () => {
+  it('karta i załącznik bez createdAt albo z liczbą w godzinie nie wywracają odczytu i sortowania', async () => {
+    const { readAttachments } = await import('./attachments')
+    const { exportModel } = await import('./export')
+    const doc = new Y.Doc()
+    const a = createCard(doc, { type: 'sight', date: '2027-07-14', time: '10:00' })
+    createCard(doc, { type: 'sight', date: '2027-07-14', time: '10:00' })
+    const map = doc.getMap<Y.Map<unknown>>('cards').get(a)
+    map?.delete('createdAt')
+    map?.set('time', 1000)
+    const b = createCard(doc, { type: 'transport', date: '2027-07-14', time: '12:00' })
+    doc.getMap<Y.Map<unknown>>('cards').get(b)?.set('endTime', 1300)
+    doc.getMap<Y.Map<unknown>>('cards').get(b)?.set('location', { name: 7, lat: 'x' })
+    doc.getMap<Y.Map<unknown>>('cards').get(b)?.set('content', 'zwykły napis')
+    const att = new Y.Map<unknown>()
+    doc.getMap<Y.Map<unknown>>('attachments').set('f1', att)
+    att.set('cardId', a)
+    doc.getMap<Y.Map<unknown>>('attachments').set('f2', new Y.Map<unknown>())
+    expect(() => groupCardsByDay(readCards(doc))).not.toThrow()
+    expect(() => readAttachments(doc)).not.toThrow()
+    expect(() => exportModel(doc, { title: 'x', currencies: [] })).not.toThrow()
+    expect(readCards(doc).find((c) => c.id === a)?.time).toBeUndefined()
+    const { spanMin, placeLine } = await import('./cards')
+    const transport = readCards(doc).find((c) => c.id === b) as CardSnapshot
+    expect(() => spanMin(transport)).not.toThrow()
+    expect(placeLine(transport)).toBeUndefined()
+    const c = createCard(doc, { type: 'sight', date: '2027-07-14', time: '15:00' })
+    doc.getMap<Y.Map<unknown>>('cards').get(c)?.set('time', '25:99')
+    const { dayLegs } = await import('./gaps')
+    expect(readCards(doc).find((x) => x.id === c)?.time).toBeUndefined()
+    for (const leg of dayLegs(readCards(doc), '2027-07-14'))
+      expect(leg.leaveAt ?? '00:00').toMatch(/^\d{2}:\d{2}$/)
+  })
+})
+
+describe('wartości spoza Y.Map w mapach dokumentu (BUGS.md #18)', () => {
+  it('zwykły obiekt pod kluczem karty, ramki, strzałki, pliku i pakowania nie wywraca odczytu', async () => {
+    const { readFrames, readEdges, readWidgets, assignFrames } = await import('./board')
+    const { readAttachments } = await import('./attachments')
+    const { readPacking } = await import('./packing')
+    const { searchCards } = await import('./search')
+    const { addVariant } = await import('./trip-doc')
+    const doc = new Y.Doc()
+    const ok = createCard(doc, { type: 'sight', date: '2027-07-14' }, new Date(), 'Zamek')
+    const bad = { title: 'obiekt zamiast Y.Map' }
+    doc.getMap('cards').set('zly', bad)
+    doc.getMap('frames').set('zly', bad)
+    doc.getMap('edges').set('zly', bad)
+    doc.getMap('widgets').set('packing', bad)
+    doc.getMap('attachments').set('zly', bad)
+    doc.getMap('packing').set('zly', bad)
+    doc.getMap<Y.Map<unknown>>('cards').get(ok)?.set('variantOf', 'zly')
+    expect(readCards(doc).map((c) => c.id)).toEqual([ok])
+    expect(readFrames(doc)).toEqual([])
+    expect(readEdges(doc)).toEqual([])
+    expect(readWidgets(doc)).toEqual([])
+    expect(readAttachments(doc)).toEqual([])
+    expect(readPacking(doc)).toEqual([])
+    expect(searchCards(doc, 'zamek').map((h) => h.card.id)).toEqual([ok])
+    expect(() => assignFrames(doc)).not.toThrow()
+    const other = createCard(doc, { type: 'sight' }, new Date(), 'Inna')
+    expect(() => addVariant(doc, other, ok)).not.toThrow()
+  })
+})
+
+describe('pozycje spoza liczb (BUGS.md #19)', () => {
+  it('jedna karta z y-napisem nie wpisuje NaN w pozycje całego dnia', () => {
+    const doc = new Y.Doc()
+    const a = createCard(doc, { type: 'sight', date: '2027-07-14', time: '12:00' })
+    const b = createCard(doc, { type: 'sight', date: '2027-07-14', time: '09:00' })
+    doc.getMap<Y.Map<unknown>>('cards').get(b)?.set('y', 'abc')
+    createCard(doc, { type: 'sight', date: '2027-07-14', time: '10:00' })
+    const y = doc.getMap<Y.Map<unknown>>('cards').get(a)?.get('y')
+    expect(Number.isFinite(y)).toBe(true)
+    for (const c of readCards(doc)) expect(Number.isFinite(c.y)).toBe(true)
+  })
+})
+
+describe('przenoszenie i dopisywanie przy złych polach (BUGS.md #28)', () => {
+  it('karta ze złym endDate przenosi się bez wyjątku, dopisek do karty bez treści nic nie robi', async () => {
+    const { appendCardText, moveCardToDay } = await import('./trip-doc')
+    const doc = new Y.Doc()
+    const id = createCard(doc, { type: 'stay', date: '2027-07-14' })
+    const map = doc.getMap<Y.Map<unknown>>('cards').get(id)
+    map?.set('endDate', 'abc')
+    expect(() => moveCardToDay(doc, id, '2027-07-16')).not.toThrow()
+    expect(readCards(doc)[0]?.date).toBe('2027-07-16')
+    map?.set('content', 'napis')
+    expect(() => appendCardText(doc, id, 'bilety: https://x.pt')).not.toThrow()
   })
 })
