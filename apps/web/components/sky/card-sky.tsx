@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useRef } from 'react'
-import { hexRgb, mixRgb, type SkyKind, type SkyPalette, SkyScene } from '@/lib/sky-scene'
+import { hexRgb, mixRgb, type SkyKind, type SkyPalette, SkyScene, SnowScene } from '@/lib/sky-scene'
 
-// Tło karty w deszczu albo burzy: canvas ze sceną z lib/sky-scene.ts. Jedna wspólna pętla
+// Tło karty w deszczu, burzy albo śniegu: canvas ze sceną z lib/sky-scene.ts. Jedna wspólna pętla
 // requestAnimationFrame dla wszystkich kart; rysowane są tylko karty widoczne na ekranie (ukryty
 // widok routera i karty poza ekranem stoją). „Ogranicz ruch”: jedna nieruchoma klatka.
 
-type Entry = { scene: SkyScene; ctx: CanvasRenderingContext2D; visible: boolean; kind: SkyKind }
+type Scene = SkyScene | SnowScene
+type Entry = { scene: Scene; ctx: CanvasRenderingContext2D; visible: boolean; kind: SkyKind }
 const entries = new Set<Entry>()
 let frame = 0
 let last = 0
@@ -39,6 +40,20 @@ function palette(kind: SkyKind): SkyPalette {
   const sel = v('--sel')
   const muted = v('--muted')
   const storm = kind === 'storm'
+  // Ciepło lampy naftowej i kolor sylwetek (lampa, miś) — używa ich tylko scena śniegu.
+  const warm = mixRgb(v('--orange'), WHITE, dark ? 0.35 : 0.15)
+  const ink = dark ? mixRgb(sel, WHITE, 0.35) : muted
+  if (kind === 'snow')
+    return {
+      dark,
+      // Czysta biel ginie na jasnej karcie — tam płatki są bladoniebieskie.
+      drop: dark ? mixRgb(WHITE, blue, 0.1) : mixRgb(blue, WHITE, 0.45),
+      cloudBack: dark ? mixRgb(sel, WHITE, 0.12) : mixRgb(sel, WHITE, 0.3),
+      cloudFront: dark ? mixRgb(sel, WHITE, 0.06) : mixRgb(sel, muted, 0.14),
+      flash: dark ? WHITE : blue,
+      warm,
+      ink,
+    }
   return {
     dark,
     drop: dark ? mixRgb(blue, WHITE, 0.35) : blue,
@@ -48,6 +63,8 @@ function palette(kind: SkyKind): SkyPalette {
       : mixRgb(sel, muted, storm ? 0.45 : 0.25),
     // W jasnym trybie biała błyskawica ginie na białej karcie — tam poświata jest niebieska.
     flash: dark ? mixRgb(WHITE, blue, 0.18) : mixRgb(blue, WHITE, 0.2),
+    warm,
+    ink,
   }
 }
 
@@ -70,7 +87,8 @@ export function CardSky({ kind }: { kind: SkyKind }) {
     const canvas = ref.current
     const ctx = canvas?.getContext('2d')
     if (!canvas || !ctx) return
-    const scene = new SkyScene(kind, palette(kind))
+    const scene: Scene =
+      kind === 'snow' ? new SnowScene(palette(kind)) : new SkyScene(kind, palette(kind))
     const entry: Entry = { scene, ctx, visible: false, kind }
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -85,8 +103,9 @@ export function CardSky({ kind }: { kind: SkyKind }) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
       scene.resize(w, h)
       if (still) {
-        // Jedna klatka „w biegu”: krople rozłożone, bez ruchu i błysków.
-        for (let i = 0; i < 30; i++) scene.step(0.016)
+        // Jedna klatka „w biegu”: krople rozłożone, bez ruchu i błysków. Śnieg potrzebuje dłuższego
+        // rozbiegu — zaspa i czapy na lampie narastają wolno.
+        for (let i = 0; i < (kind === 'snow' ? 180 : 30); i++) scene.step(0.016)
         scene.draw(ctx)
       }
     }

@@ -9,6 +9,7 @@ import {
   demoDaily,
   demoHourly,
   formatDayHeader,
+  isSnowCode,
   isStormCode,
   isWetHour,
   type LatLng,
@@ -104,8 +105,9 @@ export function useRainHours(date: string, cards: CardSnapshot[]): string[] {
   return useMemo(
     () =>
       (hourly?.hours ?? [])
-        // Nocny deszcz nie przeszkadza planowi dnia.
-        .filter((h) => h.time.startsWith(date) && isWetHour(h.rain, h.mm))
+        // Nocny deszcz nie przeszkadza planowi dnia. Śnieg to nie deszcz — od niego nie ma
+        // „planu B”, bo sam z siebie nie psuje zwiedzania (burza ze śniegiem już tak, ale to inny kod).
+        .filter((h) => h.time.startsWith(date) && isWetHour(h.rain, h.mm) && !isSnowCode(h.code))
         .map((h) => h.time.slice(11, 13))
         .filter((hour) => Number(hour) >= 6 && Number(hour) <= 23),
     [hourly, date],
@@ -113,7 +115,7 @@ export function useRainHours(date: string, cards: CardSnapshot[]): string[] {
 }
 
 /**
- * Niebo nad kartami dnia (deszcz / burza) do animacji tła kart. Ta sama prognoza godzinowa co
+ * Niebo nad kartami dnia (deszcz / śnieg / burza) do animacji tła kart. Ta sama prognoza godzinowa co
  * „plan B?” (jeden adres, więc jedno zapytanie); poza zasięgiem 7 dni — pusta mapa.
  */
 export function useDaySkies(date: string | undefined, cards: CardSnapshot[]): Map<string, Sky> {
@@ -129,12 +131,13 @@ export function useDaySkies(date: string | undefined, cards: CardSnapshot[]): Ma
         hour: Number(h.time.slice(11, 13)),
         wet: isWetHour(h.rain, h.mm),
         storm: isStormCode(h.code),
+        snow: isSnowCode(h.code),
       }))
     return cardSkies(cards, date, hours)
   }, [hourly, date, cards])
 }
 
-/** Tło karty w deszczu albo burzy (scena na canvasie); rodzic ma `relative isolate overflow-hidden`. */
+/** Tło karty w deszczu, śniegu albo burzy (scena na canvasie); rodzic ma `relative isolate overflow-hidden`. */
 export function SkyLayer({ sky }: { sky: Sky | undefined }) {
   return sky ? <CardSky kind={sky} /> : null
 }

@@ -81,17 +81,22 @@ const dayEnd = (start: number, span: number | undefined) =>
 
 export const isStormCode = (code: number) => code >= 95 && code <= 99
 
-export type Sky = 'rain' | 'storm'
-export type SkyHour = { hour: number; wet: boolean; storm: boolean }
+/** Śnieg w kodach WMO: 71–75 opad śniegu, 77 ziarna lodowe, 85 i 86 przelotny śnieg. */
+export const isSnowCode = (code: number) => (code >= 71 && code <= 77) || code === 85 || code === 86
+
+export type Sky = 'rain' | 'storm' | 'snow'
+export type SkyHour = { hour: number; wet: boolean; storm: boolean; snow: boolean }
 
 /**
- * Niebo nad kartami dnia: deszcz albo burza w godzinach, które karta obejmuje (bez czasu trwania —
- * godzina). Burza wygrywa z deszczem. Do animacji tła karty; pominięte i warianty bez nieba.
+ * Niebo nad kartami dnia: deszcz, śnieg albo burza w godzinach, które karta obejmuje (bez czasu
+ * trwania — godzina). Burza wygrywa ze śniegiem, śnieg z deszczem (godzina ze śniegiem jest też
+ * „mokra”, więc bez tej kolejności karta dostałaby deszcz). Do animacji tła karty; pominięte i
+ * warianty bez nieba.
  */
 export function cardSkies(cards: CardSnapshot[], date: string, hours: SkyHour[]): Map<string, Sky> {
   const out = new Map<string, Sky>()
   const byHour = new Map(hours.map((h) => [h.hour, h]))
-  if (!hours.some((h) => h.wet || h.storm)) return out
+  if (!hours.some((h) => h.wet || h.storm || h.snow)) return out
   for (const c of cards) {
     if (c.date !== date || !c.time || c.deletedAt || c.variantOf || c.skipped) continue
     const start = minutesOf(c.time)
@@ -100,6 +105,7 @@ export function cardSkies(cards: CardSnapshot[], date: string, hours: SkyHour[])
     for (let h = Math.floor(start / 60); h * 60 < end; h++) {
       const at = byHour.get(h)
       if (at?.storm) sky = 'storm'
+      else if (at?.snow && sky !== 'storm') sky = 'snow'
       else if (at?.wet && !sky) sky = 'rain'
     }
     if (sky) out.set(c.id, sky)

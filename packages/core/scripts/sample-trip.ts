@@ -250,13 +250,14 @@ const today = new Intl.DateTimeFormat('en-CA', { timeZone: TIMEZONE }).format(ne
 const startDate = addDays(today, 1 - todayIndex)
 const endDate = addDays(startDate, DAYS - 1)
 
-// Pogoda na pokaz (zamiast Open-Meteo): domyślnie dziś w Belém pada, jutro w Sintrze burza.
+// Pogoda na pokaz (zamiast Open-Meteo): domyślnie dziś w Belém pada, jutro w Sintrze burza,
+// a ostatniego dnia sypie śnieg.
 const WEATHER: Omit<DemoWeatherDay, 'date'>[] = [
   { code: 0, max: 21, min: 13 },
   { code: 2, max: 20, min: 14 },
   { code: 63, max: 17, min: 13, wet: [11, 17] },
   { code: 95, max: 16, min: 12, wet: [10, 16] },
-  { code: 3, max: 18, min: 12 },
+  { code: 73, max: 1, min: -4, wet: [9, 18] },
 ]
 
 const db = getDb()

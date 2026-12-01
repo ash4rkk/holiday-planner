@@ -21,6 +21,13 @@ import { VariantBadge } from './variant-badge'
 const HOLD_MS = 450
 const FRESH_MS = 2500
 
+/** Dla czytnika ekranu: co znaczy animowane tło karty. */
+const SKY_LABEL: Record<Sky, string> = {
+  rain: 'w deszczu',
+  storm: 'w czasie burzy',
+  snow: 'w śniegu',
+}
+
 /**
  * Kafelek karty. `memo` z porównaniem bez funkcji: rodzic tworzy `onOpen`/`onHold` przy każdym
  * renderze, a znaczenie mają tylko dane karty — dzięki współdzielonym migawkom pisanie w jednej
@@ -106,7 +113,7 @@ function CardTileView({
       )}
     >
       <SkyLayer sky={sky} />
-      {sky && <span className="sr-only">{sky === 'storm' ? 'w czasie burzy' : 'w deszczu'}</span>}
+      {sky && <span className="sr-only">{SKY_LABEL[sky]}</span>}
       <span className={cx('absolute inset-y-0 left-0 w-1', style.bar)} aria-hidden="true" />
       <span className="flex shrink-0 flex-col items-center gap-1">
         <span

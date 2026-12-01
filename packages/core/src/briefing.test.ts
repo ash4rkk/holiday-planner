@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import type { AttachmentMeta } from './attachments'
-import { cardSkies, cardsInRain, composeBriefing, isStormCode, rainSpans } from './briefing'
+import {
+  cardSkies,
+  cardsInRain,
+  composeBriefing,
+  isSnowCode,
+  isStormCode,
+  rainSpans,
+} from './briefing'
 import type { CardSnapshot } from './cards'
 
 const card = (p: Partial<CardSnapshot>) => ({ title: '', type: 'note', ...p }) as CardSnapshot
@@ -61,9 +68,10 @@ describe('niebo nad kartami', () => {
   const at = (id: string, time: string, durationMin?: number) =>
     ({ id, type: 'sight', date, time, durationMin }) as CardSnapshot
   const hours = [
-    { hour: 10, wet: false, storm: false },
-    { hour: 11, wet: true, storm: false },
-    { hour: 15, wet: true, storm: true },
+    { hour: 10, wet: false, storm: false, snow: false },
+    { hour: 11, wet: true, storm: false, snow: false },
+    { hour: 15, wet: true, storm: true, snow: false },
+    { hour: 18, wet: true, storm: false, snow: true },
   ]
 
   it('deszcz w godzinach karty, burza wygrywa, sucha karta bez nieba', () => {
@@ -83,9 +91,22 @@ describe('niebo nad kartami', () => {
     })
   })
 
-  it('kody burzy WMO', () => {
+  it('śnieg wygrywa z deszczem, burza ze śniegiem', () => {
+    // Godzina ze śniegiem jest też „mokra”, więc bez kolejności karta dostałaby deszcz.
+    const both = { hour: 20, wet: true, storm: true, snow: true }
+    expect(Object.fromEntries(cardSkies([at('łaźnie', '18:10', 30)], date, hours))).toEqual({
+      łaźnie: 'snow',
+    })
+    expect(
+      Object.fromEntries(cardSkies([at('targ', '20:00', 30)], date, [...hours, both])),
+    ).toEqual({ targ: 'storm' })
+  })
+
+  it('kody burzy i śniegu WMO', () => {
     expect([95, 96, 99].every(isStormCode)).toBe(true)
     expect([61, 80, 94].some(isStormCode)).toBe(false)
+    expect([71, 73, 75, 77, 85, 86].every(isSnowCode)).toBe(true)
+    expect([61, 66, 80, 95].some(isSnowCode)).toBe(false)
   })
 })
 
@@ -111,7 +132,7 @@ describe('niebo i deszcz przy złym czasie trwania (BUGS.md #17)', () => {
         updatedAt: '',
       }) as CardSnapshot
     const cards = [card('a', Number.POSITIVE_INFINITY), card('b', 1e12)]
-    const hours = [{ hour: 23, wet: true, storm: false }]
+    const hours = [{ hour: 23, wet: true, storm: false, snow: false }]
     // Infinity to śmieć → domyślna godzina (10–11); 1e12 kończy się o północy, więc łapie 23:00.
     expect(cardSkies(cards, '2027-07-14', hours).get('a')).toBeUndefined()
     expect(cardSkies(cards, '2027-07-14', hours).get('b')).toBe('rain')

@@ -1,4 +1,4 @@
-import { type DayForecast, isWetHour } from './briefing'
+import { type DayForecast, isSnowCode, isWetHour } from './briefing'
 import type { LatLng } from './maps'
 
 // Prognoza jednego dnia z Open-Meteo (bez klucza) — dla workera (wieczorne podsumowanie).
@@ -20,7 +20,7 @@ export async function rangeForecast(
   url.search = new URLSearchParams({
     latitude: at.lat.toFixed(2),
     longitude: at.lng.toFixed(2),
-    hourly: 'precipitation_probability,precipitation',
+    hourly: 'precipitation_probability,precipitation,weather_code',
     daily: 'temperature_2m_max,temperature_2m_min,precipitation_probability_max',
     timezone: 'auto',
     start_date: from,
@@ -30,7 +30,12 @@ export async function rangeForecast(
   if (!res?.ok) return {}
   // Zła odpowiedź (HTML, brak pól) = brak prognozy, nie wyjątek: podsumowanie idzie bez pogody.
   const b = (await res.json().catch(() => null)) as {
-    hourly: { time: string[]; precipitation_probability: number[]; precipitation: number[] }
+    hourly: {
+      time: string[]
+      precipitation_probability: number[]
+      precipitation: number[]
+      weather_code: number[]
+    }
     daily: {
       time: string[]
       temperature_2m_max: number[]
@@ -39,14 +44,14 @@ export async function rangeForecast(
     }
   } | null
   if (!b?.hourly?.time || !b.daily) return {}
-  // Deszcz w godzinach dnia (7–22): prawdopodobny albo z opadem.
+  // Deszcz w godzinach dnia (7–22): prawdopodobny albo z opadem. Śnieg to nie deszcz — godzin ze
+  // śniegiem tu nie liczymy, żeby podsumowanie i „plan B” nie mówiły o deszczu, gdy sypie.
   const wetHours = new Map<string, string[]>()
   for (const [i, t] of b.hourly.time.entries()) {
     const hour = t.slice(11, 13)
-    const wet = isWetHour(
-      b.hourly.precipitation_probability?.[i] ?? 0,
-      b.hourly.precipitation?.[i] ?? 0,
-    )
+    const wet =
+      isWetHour(b.hourly.precipitation_probability?.[i] ?? 0, b.hourly.precipitation?.[i] ?? 0) &&
+      !isSnowCode(b.hourly.weather_code?.[i] ?? 0)
     if (!wet || Number(hour) < 7 || Number(hour) > 22) continue
     const day = t.slice(0, 10)
     wetHours.set(day, [...(wetHours.get(day) ?? []), hour])

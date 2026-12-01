@@ -1,9 +1,9 @@
 // Pogoda na pokaz: przykładowy wyjazd (`pnpm db:sample`) ma zapisaną pogodę dni w `trips.demo_weather`,
-// a aplikacja pokazuje ją zamiast Open-Meteo — żeby zawsze był dzień z deszczem i z burzą.
+// a aplikacja pokazuje ją zamiast Open-Meteo — żeby zawsze był dzień z deszczem, z burzą i ze śniegiem.
 
 export type DemoWeatherDay = {
   date: string
-  /** Kod WMO dnia (0 słońce, 2 chmury, 63 deszcz, 95 burza). */
+  /** Kod WMO dnia (0 słońce, 2 chmury, 63 deszcz, 73 śnieg, 95 burza). */
   code: number
   max: number
   min: number
@@ -12,6 +12,7 @@ export type DemoWeatherDay = {
 }
 
 const STORM = 95
+const SNOW = 73
 const RAIN = 63
 
 function inWet(day: DemoWeatherDay, hour: number): boolean {
@@ -37,6 +38,13 @@ export function demoDaily(days: DemoWeatherDay[], now = new Date()) {
   }
 }
 
+/** Kod godziny z opadem: burza i śnieg zostają sobą, reszta to deszcz. */
+function wetCode(code: number): number {
+  if (code === STORM) return STORM
+  if (code >= 71 && code <= 86) return SNOW
+  return RAIN
+}
+
 /** To samo co `/api/weather/hourly`: godzina po godzinie i dni ze szczegółami. */
 export function demoHourly(days: DemoWeatherDay[]) {
   return {
@@ -46,7 +54,7 @@ export function demoHourly(days: DemoWeatherDay[]) {
         return {
           time: `${day.date}T${String(hour).padStart(2, '0')}:00`,
           temp: tempAt(day, hour),
-          code: wet ? (day.code === STORM ? STORM : RAIN) : day.wet ? 3 : day.code,
+          code: wet ? wetCode(day.code) : day.wet ? 3 : day.code,
           rain: wet ? 90 : 5,
           mm: wet ? (day.code === STORM ? 6 : 2) : 0,
         }
