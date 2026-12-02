@@ -40,6 +40,9 @@ const islandAt = (b: Box, islands: Box[]) =>
     return mid >= i.left && mid <= i.left + i.width
   })
 
+/** `backgroundColor` → `background-color` (do zdejmowania stylu w locie). */
+const kebab = (prop: string) => prop.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)
+
 const boxOf = (el: Element, origin: DOMRect): Box => {
   const r = el.getBoundingClientRect()
   return { left: r.left - origin.left, top: r.top - origin.top, width: r.width, height: r.height }
@@ -60,6 +63,8 @@ export function useNavPill(
   active: string | undefined,
 ) {
   const rest = useRef<Rest | null>(null)
+  /** Numer ruchu: po przerwanym przejściu stare sprzątanie nie zdejmuje stylów nowemu. */
+  const turn = useRef(0)
 
   useLayoutEffect(() => {
     const root = nav.current
@@ -114,7 +119,22 @@ export function useNavPill(
     const timing = springTiming(TIMING)
     const run = (el: Element, first: Keyframe, last: Keyframe, id = 'nav-move') =>
       el.animate([first, last], { ...timing, id })
-    const hold = (el: Element, style: Keyframe) => run(el, style, style, 'nav-hold')
+    /**
+     * Tło, obramowanie i cień na czas ruchu przejmują osobne elementy, więc oryginałom je zdejmujemy.
+     * Wcześniej trzymała je animacja WAAPI o stałej wartości — ale animacja koloru tła na tym samym
+     * elemencie, co animacja `transform`, wywracała renderer po powrocie karty z tła (Android:
+     * wejście w inną aplikację i powrót do planera, potem zmiana widoku). Teraz to zwykły styl w
+     * locie, zdejmowany, gdy pigułka dojedzie.
+     */
+    const held: { el: HTMLElement; style: Record<string, string> }[] = []
+    const hold = (el: HTMLElement, style: Record<string, string>) => {
+      Object.assign(el.style, style)
+      held.push({ el, style })
+    }
+    const release = () => {
+      for (const { el, style } of held)
+        for (const key of Object.keys(style)) el.style.setProperty(kebab(key), '')
+    }
     const slide = (dx: number, scale = 1) => `translateX(${dx}px) scaleX(${scale})`
 
     // Pigułka; tło wybranej pozycji wraca, gdy dojedzie, a poprzedniej nie gaśnie osobno.
@@ -125,6 +145,7 @@ export function useNavPill(
       width: `${p.width}px`,
       height: `${p.height}px`,
     })
+    let flight: Animation | null = null
     const fromIsland = islandAt(from.pill, from.islands)
     const toIsland = islandAt(p, now.islands)
     const was = from.islands[fromIsland]
@@ -136,7 +157,7 @@ export function useNavPill(
       const nub = Math.min(EDGE_NUB, p.width, from.pill.width)
       const enterAt = right ? into.left + EDGE_INSET : into.left + into.width - EDGE_INSET - nub
       const leaveAt = right ? was.left + was.width - EDGE_INSET - nub : was.left + EDGE_INSET
-      run(
+      flight = run(
         mark,
         { opacity: 0, transform: slide(enterAt - p.left, nub / p.width) },
         { opacity: 1, transform: slide(0) },
@@ -166,7 +187,7 @@ export function useNavPill(
         .finished.catch(() => {})
         .finally(() => ghost.remove())
     } else
-      run(
+      flight = run(
         mark,
         {
           opacity: 1,
@@ -193,7 +214,7 @@ export function useNavPill(
       const dl = was.left - to.left
       const dr = was.left + was.width - to.left - to.width
       const core = (b: Box) => b.width - 2 * CAP + 2
-      hold(skin, { opacity: 1 })
+      hold(skin, { opacity: '1' })
       hold(island, {
         backgroundColor: 'transparent',
         borderColor: 'transparent',
@@ -204,6 +225,13 @@ export function useNavPill(
       run(middle, { transform: slide(dl, core(was) / core(to)) }, { transform: slide(0) })
       run(right, { transform: slide(dr) }, { transform: slide(0) })
     })
+
+    const myTurn = (turn.current += 1)
+    void flight?.finished
+      .catch(() => {})
+      .finally(() => {
+        if (turn.current === myTurn) release()
+      })
 
     for (const l of links) {
       const id = l.dataset.nav ?? ''
