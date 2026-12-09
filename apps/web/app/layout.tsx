@@ -3,6 +3,7 @@ import { Atkinson_Hyperlegible } from 'next/font/google'
 import { ThemeProvider } from 'next-themes'
 import type { ReactNode } from 'react'
 import { ServiceWorker } from '@/components/pwa/sw-register'
+import { ThemeColor } from '@/components/pwa/theme-color'
 import './globals.css'
 
 const atkinson = Atkinson_Hyperlegible({
@@ -25,10 +26,7 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   viewportFit: 'cover',
-  themeColor: [
-    { media: '(prefers-color-scheme: light)', color: '#f3f1ed' },
-    { media: '(prefers-color-scheme: dark)', color: '#1e1e22' },
-  ],
+  // Kolor pasków systemowych: <ThemeColor> (z motywu aplikacji, nie systemu).
 }
 
 export default function RootLayout({ children }: { children: ReactNode }) {
@@ -37,6 +35,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body>
         <ServiceWorker>
           <ThemeProvider attribute="data-theme" defaultTheme="system" enableSystem>
+            <ThemeColor />
             {children}
           </ThemeProvider>
         </ServiceWorker>

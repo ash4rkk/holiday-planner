@@ -3,7 +3,6 @@
 import {
   arrivalClock,
   CARD_TYPE_LABELS,
-  type CardSnapshot,
   type DayGap,
   daysBetween,
   formatAmount,
@@ -23,9 +22,9 @@ import {
   todayLocal,
   weatherPlace,
 } from '@planer/core'
-import { ChevronRight, LocateFixed, Navigation } from 'lucide-react'
+import { LocateFixed, Navigation } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useMemo, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import type { PlanResponse } from '@/app/api/route/plan/route'
 import type { Route } from '@/app/api/route/route'
 import { ChatButton } from '@/components/ai/chat-panel'
@@ -34,11 +33,14 @@ import { fieldsSummary } from '@/components/card/card-fields'
 import { CardSheet } from '@/components/card/card-sheet'
 import { DayTravelSummary, LegRow } from '@/components/card/leg-row'
 import { TYPE_STYLE } from '@/components/card/type-style'
+import { DayMap } from '@/components/map/day-map'
 import { PackingProgress } from '@/components/packing/packing-list'
 import { SearchButton } from '@/components/search/search-button'
 import { TicketsButton } from '@/components/tickets/tickets'
+import { BookingsTile } from '@/components/today/bookings-tile'
 import { CountdownRing } from '@/components/today/countdown-ring'
 import { DayAxis } from '@/components/today/day-axis'
+import { GreetingWord } from '@/components/today/greeting-word'
 import { TopBar, TRIPS_BACK } from '@/components/top-bar'
 import { TripAddButton } from '@/components/trip-add-button'
 import { TripMenu, TripTitle } from '@/components/trip-menu'
@@ -131,6 +133,11 @@ export function TodayDashboard({ userName }: { userName: string }) {
       .filter(Boolean)
       .join(' · ')
   }
+  // Miejsca dnia w kolejności planu: pinezki z numerami na mapie powitania.
+  const stops = useMemo(
+    () => todays.filter(hasCoords).map((c) => ({ lat: c.location.lat, lng: c.location.lng })),
+    [todays],
+  )
   const tripDays = startDate && endDate ? daysBetween(startDate, endDate) + 1 : undefined
   const dayNumber = during && startDate ? daysBetween(startDate, today) + 1 : undefined
   const status = dayNumber
@@ -143,30 +150,71 @@ export function TodayDashboard({ userName }: { userName: string }) {
 
   return (
     <>
-      <TopBar
-        title={<TripTitle />}
-        back={TRIPS_BACK}
-        morph={`trip-${trip.id}`}
-        menu={<TripMenu />}
-        actions={
+      {/* Pasek nad mapą powitania, która sięga pod niego, do samej góry ekranu. */}
+      <div className="relative z-10">
+        <TopBar
+          title={<TripTitle />}
+          back={TRIPS_BACK}
+          morph={`trip-${trip.id}`}
+          menu={<TripMenu />}
+          actions={
+            <>
+              <SearchButton onOpenCard={(id) => sheet.open(id)} />
+              <ChatButton onOpenCard={(id) => sheet.open(id)} />
+              <TripStatus />
+            </>
+          }
+        />
+      </div>
+      {/* Powitanie na samej górze; w tle mapa dnia z planu (dziś, przed wyjazdem pierwszy dzień)
+          z winietą od dołu, jak nagłówek karty. Dotknięcie otwiera widok Mapa. */}
+      <Greeting
+        tripId={trip.id}
+        name={userName}
+        status={during ? `${weekday(planDate)} · ${status}` : status}
+        stay={stay ? stay.title || stay.location.name : undefined}
+        progress={dayNumber && tripDays ? dayNumber / tripDays : undefined}
+        tone={heroTone(weather?.current?.code)}
+        stops={stops}
+        legs={after ? [] : legs}
+        plans={plans}
+        weather={!after && <WeatherPill at={place} today={planDate} />}
+        spend={
           <>
-            <SearchButton onOpenCard={(id) => sheet.open(id)} />
-            <ChatButton onOpenCard={(id) => sheet.open(id)} />
-            <TripStatus />
+            <p className="text-2xs text-subtle">{during ? 'wydatki dzisiaj' : 'wydatki wyjazdu'}</p>
+            {(during ? todays : live).some((c) => c.amounts?.length) ? (
+              <TotalsText
+                cards={during ? todays : live}
+                mainCurrency={main}
+                className="text-sm font-bold"
+              />
+            ) : (
+              <p className="text-sm text-subtle">{formatAmount({ value: 0, currency: 'PLN' })}</p>
+            )}
           </>
         }
       />
       <SessionBanner />
       {/* Bilety i pakowanie obok siebie; bez biletów pakowanie zajmuje cały wiersz.
-          Tuż przed wyjazdem (ustawienie dni pakowania) kafelek pakowania jest wyróżniony. */}
+          Tuż przed wyjazdem (ustawienie dni pakowania) kafelek pakowania jest wyróżniony.
+          Pod nimi rezerwacje: ile zarezerwowane i co zostało. */}
       {!after && (
-        <div className="mt-1 flex gap-1">
-          <TicketsButton start={planDate} className="flex-1 basis-0" />
-          <PackingProgress
-            soon={showPackingBar(today, startDate, trip.packingDays)}
-            className="flex-1 basis-0"
-          />
-        </div>
+        <>
+          {/* `relative`: nad mapą powitania, która sięga pod ten rząd. */}
+          <div className="relative mt-1 flex gap-1">
+            <TicketsButton start={planDate} className="flex-1 basis-0" />
+            <PackingProgress
+              soon={showPackingBar(today, startDate, trip.packingDays)}
+              className="flex-1 basis-0"
+            />
+            <BookingsTile
+              cards={live}
+              today={today}
+              onOpen={(id) => sheet.open(id)}
+              className="flex-1 basis-0"
+            />
+          </div>
+        </>
       )}
 
       {during ? (
@@ -182,23 +230,6 @@ export function TodayDashboard({ userName }: { userName: string }) {
             />
           )}
           <section className="island flex flex-col gap-3 p-3" aria-label="dzień">
-            <p className="min-w-0 truncate text-sm">
-              <span className="font-bold">{weekday(planDate)}</span>
-              <span className="text-subtle"> · {status}</span>
-            </p>
-            <div className="grid grid-cols-2 gap-1">
-              <WeatherTile at={place} today={planDate} compact />
-              <div className="flex flex-col justify-center rounded-small bg-raised px-3 py-2">
-                <p className="text-xs text-subtle">wydatki dzisiaj</p>
-                {todays.some((c) => c.amounts?.length) ? (
-                  <TotalsText cards={todays} mainCurrency={main} className="text-sm font-bold" />
-                ) : (
-                  <p className="text-sm text-subtle">
-                    {formatAmount({ value: 0, currency: 'PLN' })}
-                  </p>
-                )}
-              </div>
-            </div>
             {todays.some((c) => c.time) && (
               <DayAxis cards={todays} now={now} onOpen={(id) => sheet.open(id)} legText={legText} />
             )}
@@ -208,51 +239,7 @@ export function TodayDashboard({ userName }: { userName: string }) {
           </section>
         </>
       ) : (
-        <>
-          <section
-            className={cx(
-              'island overflow-hidden border-t-2 border-t-accent p-4 transition-colors duration-500',
-              heroTone(weather?.current?.code),
-            )}
-          >
-            <p className="text-xl font-bold">cześć, {userName}</p>
-            <p className="mt-1 text-sm text-muted">{status}</p>
-            {stay && (
-              <p className="mt-1 text-xs text-subtle">nocleg: {stay.title || stay.location.name}</p>
-            )}
-            {dayNumber && tripDays && (
-              <div className="mt-3 h-1 overflow-hidden rounded-full bg-raised" aria-hidden="true">
-                <div
-                  className="h-full rounded-full bg-accent transition-[width] duration-500"
-                  style={{ width: `${Math.min(100, (dayNumber / tripDays) * 100)}%` }}
-                />
-              </div>
-            )}
-          </section>
-
-          <div className="grid grid-cols-2 gap-1">
-            {(during || place) && !after && <WeatherTile at={place} today={planDate} />}
-            <section
-              className={cx(
-                'island flex flex-col justify-center p-3',
-                (after || (!during && !place)) && 'col-span-2',
-              )}
-            >
-              <p className="text-xs text-subtle">
-                {during ? 'wydatki dzisiaj' : 'wydatki wyjazdu'}
-              </p>
-              {(during ? todays : live).some((c) => c.amounts?.length) ? (
-                <TotalsText
-                  cards={during ? todays : live}
-                  mainCurrency={main}
-                  className="text-sm font-bold"
-                />
-              ) : (
-                <p className="text-sm text-subtle">{formatAmount({ value: 0, currency: 'PLN' })}</p>
-              )}
-            </section>
-          </div>
-        </>
+        <></>
       )}
 
       {!after && (
@@ -345,6 +332,97 @@ export function TodayDashboard({ userName }: { userName: string }) {
         <CardSheet cardId={sheet.openId} isNew={sheet.isNew} onClose={sheet.close} />
       )}
     </>
+  )
+}
+
+/** Kadr mapy powitania omija pasek u góry i tekst na dole. */
+const GREETING_PADDING = { top: 96, bottom: 120, left: 40, right: 40 }
+
+/** Powitanie z mapą dnia w tle; bez miejsc z pinezką — samo powitanie w kolorze pogody. */
+function Greeting({
+  tripId,
+  name,
+  status,
+  stay,
+  progress,
+  tone,
+  stops,
+  legs,
+  plans,
+  weather,
+  spend,
+}: {
+  /** Pogoda w prawym górnym rogu (otwiera prognozę wyjazdu). */
+  weather?: ReactNode
+  /** Wydatki po prawej przy powitaniu. */
+  spend: ReactNode
+  tripId: string
+  name: string
+  status: string
+  stay?: string
+  progress?: number
+  tone?: string
+  stops: LatLng[]
+  legs: DayGap[]
+  plans: Record<string, LegPlan | null>
+}) {
+  const { country } = useTrip().trip
+  const onMap = stops.length > 0
+  const text = (
+    <div
+      className={onMap ? 'pointer-events-none absolute inset-x-0 bottom-0 px-4 pb-3' : undefined}
+    >
+      <div className="flex items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="text-xl font-bold">
+            <span className="sr-only">cześć, </span>
+            <GreetingWord country={country} />
+            {', '}
+            {name}
+          </p>
+          <p className="mt-1 text-sm text-muted">{status}</p>
+          {stay && <p className="mt-1 truncate text-xs text-subtle">nocleg: {stay}</p>}
+        </div>
+        <div className="flex shrink-0 flex-col items-end">
+          {weather && <div className="pointer-events-auto mb-1">{weather}</div>}
+          {spend}
+        </div>
+      </div>
+      {progress !== undefined && (
+        <div className="mt-3 h-1 overflow-hidden rounded-full bg-raised" aria-hidden="true">
+          <div
+            className="h-full rounded-full bg-accent transition-[width] duration-500"
+            style={{ width: `${Math.min(100, progress * 100)}%` }}
+          />
+        </div>
+      )}
+    </div>
+  )
+  if (!onMap)
+    return (
+      <section
+        className={cx(
+          'island overflow-hidden border-t-2 border-t-accent p-4 transition-colors duration-500',
+          tone,
+        )}
+      >
+        {text}
+      </section>
+    )
+  return (
+    // Bez ramki, na całą szerokość i pod górnym paskiem (52 px = pasek + odstępy nad nim).
+    <section className="relative -mx-px -mt-[52px] h-80">
+      {/* Mapa tylko do oglądania (bez dotyku); pogoda nad nią jest osobnym linkiem. */}
+      <div
+        aria-hidden="true"
+        // Mapa schodzi pod rząd kafli (bilety, pakowanie, rezerwacje): jej krawędź gaśnie w połowie ich
+        // wysokości, więc kafle leżą na mapie.
+        className="pointer-events-none absolute inset-x-0 top-0 -bottom-9 mask-[linear-gradient(to_bottom,black_25%,rgb(0_0_0/0.4)_62%,transparent_92%)]"
+      >
+        <DayMap stops={stops} legs={legs} plans={plans} padding={GREETING_PADDING} />
+      </div>
+      {text}
+    </section>
   )
 }
 
@@ -444,68 +522,38 @@ const weekdayFormat = new Intl.DateTimeFormat('pl-PL', {
 /** „sobota, 7 listopada” z daty ISO. */
 const weekday = (date: string) => weekdayFormat.format(new Date(`${date}T12:00:00Z`))
 
-function WeatherTile({
-  at,
-  today,
-  compact,
-}: {
-  at?: LatLng
-  today: string
-  /** Wewnątrz karty dnia: tło `raised` zamiast osobnej wysepki. */
-  compact?: boolean
-}) {
+/** Pogoda w powitaniu nad wydatkami: ikona, temperatura teraz i max/min dnia. */
+function WeatherPill({ at, today }: { at?: LatLng; today: string }) {
   const { trip } = useTrip()
   const { position, request, denied } = usePosition()
   const place = at ?? position
   const weather = useWeather(place)
   const day = weather?.daily.find((d) => d.date === today)
-
-  if (!place) {
+  // Bez tła: leży na winiecie nad wydatkami, jak reszta tekstu powitania.
+  const pill = 'press hit flex items-center gap-1 text-sm'
+  if (!place)
     return (
-      <button
-        type="button"
-        onClick={request}
-        disabled={denied}
-        className={cx(
-          'flex flex-col justify-center text-left',
-          compact ? 'rounded-small bg-raised px-3 py-2' : 'island p-3',
-        )}
-      >
-        <span className="text-xs text-subtle">pogoda</span>
-        <span className="flex items-center gap-1 text-sm text-accent">
-          <LocateFixed className="size-4" aria-hidden="true" />
-          {denied ? 'brak zgody na pozycję' : 'użyj mojej pozycji'}
-        </span>
+      <button type="button" onClick={request} disabled={denied} className={cx(pill, 'text-accent')}>
+        <LocateFixed className="size-4" aria-hidden="true" />
+        {denied ? 'brak zgody na pozycję' : 'pogoda tutaj'}
       </button>
     )
-  }
-  const code = weather?.current?.code ?? day?.code
-  const { icon: Icon, label } = weatherIcon(code ?? 0)
+  const { icon: Icon, label } = weatherIcon(weather?.current?.code ?? day?.code ?? 0)
   return (
-    // Pogoda wyjazdu nie ma miejsca w menu dolnym — otwiera ją ten kafelek.
     <Link
       href={`/trips/${trip.id}/weather`}
-      className={cx(
-        'flex items-center gap-3',
-        compact ? 'rounded-small bg-raised px-3 py-2' : 'island p-3',
-      )}
       aria-label={`pogoda: ${label}, prognoza wyjazdu`}
+      className={pill}
     >
-      <Icon
-        className={cx('shrink-0 text-amber', compact ? 'size-6' : 'size-7')}
-        aria-hidden="true"
-      />
-      <div>
-        <p className="text-lg font-bold leading-tight">
-          {weather?.current ? `${Math.round(weather.current.temp)}°` : '—'}
-        </p>
-        {day && (
-          <p className="text-xs text-subtle">
-            {Math.round(day.max)}° / {Math.round(day.min)}° · {label}
-          </p>
-        )}
-      </div>
-      <ChevronRight className="ml-auto size-4 shrink-0 text-subtle" aria-hidden="true" />
+      <Icon className="size-4 shrink-0 text-amber" aria-hidden="true" />
+      <span className="font-bold">
+        {weather?.current ? `${Math.round(weather.current.temp)}°` : '—'}
+      </span>
+      {day && (
+        <span className="text-xs text-subtle">
+          {Math.round(day.max)}°/{Math.round(day.min)}°
+        </span>
+      )}
     </Link>
   )
 }

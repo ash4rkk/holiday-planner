@@ -8,11 +8,13 @@ import {
   type CardLocation,
   type CardSnapshot,
   dateRange,
+  daysBetween,
   type EditableCardFields,
   formatShortDate,
   navigationUrl,
   offMapReason,
   placeUrl,
+  todayLocal,
 } from '@planer/core'
 import {
   ArrowRightToLine,
@@ -21,9 +23,9 @@ import {
   CalendarDays,
   CalendarRange,
   Clock,
+  Coins,
   Flag,
   Hourglass,
-  Lightbulb,
   type LucideIcon,
   MapPin,
   Navigation,
@@ -32,12 +34,15 @@ import {
   TimerReset,
   X,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
+import { AmountBadge } from '@/components/amounts'
 import { MiniMap } from '@/components/map/mini-map'
-import { cx, inputClass, SectionLabel } from '@/components/ui'
+import { cx, inputClass } from '@/components/ui'
 import { findPlace, locateAddress, resolvePastedPlace } from '@/lib/place-card'
+import { useDismiss } from '@/lib/use-dismiss'
 import { useTrip } from '@/lib/yjs/trip-doc'
 import { formatDuration, formatRemind, REMIND_OPTIONS } from './type-style'
+import { DayWheel, TimeWheel, WHEEL_HEIGHT } from './wheel'
 
 type Key =
   | 'date'
@@ -114,7 +119,6 @@ export function Section({
 
 const WEEKDAY = ['nd', 'pn', 'wt', 'śr', 'cz', 'pt', 'sb']
 const weekday = (date: string) => WEEKDAY[new Date(`${date}T00:00:00Z`).getUTCDay()] as string
-const dayOfMonth = (date: string) => Number(date.slice(8, 10))
 
 const pill = 'flex min-h-10 items-center gap-2 rounded-full border text-sm transition-colors'
 const tile =
@@ -130,6 +134,128 @@ const WHEN_ICON: Record<TimeKey, LucideIcon> = {
   arriveEarlyMin: TimerReset,
 }
 
+/** Pola ustawiane bębenkami przy kaflach „kiedy” i „godzina” — bez pigułek. */
+const IN_WHEELS: TimeKey[] = ['date', 'time', 'durationMin']
+
+/** „dzień 3” dla daty w wyjeździe (bez dat wyjazdu albo poza nim — nic). */
+function tripDay(start: string | null, date: string): string | undefined {
+  if (!start) return undefined
+  const n = daysBetween(start, date) + 1
+  return n >= 1 ? `dzień ${n}` : undefined
+}
+
+/** Godzina po `min` minutach (HH:MM, po północy od nowa). */
+function clockAfter(time: string, min: number): string {
+  const [h = 0, m = 0] = time.split(':').map(Number)
+  const total = (h * 60 + m + min) % 1440
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
+}
+
+/**
+ * Podgląd karty: kiedy, godzina z czasem trwania, koszt i rezerwacja w jednym wierszu pod mapą,
+ * tylko do czytania (zmiany w edycji, ołówkiem w pasku).
+ */
+export function FactsLine({ card, onMap = false }: { card: CardSnapshot; onMap?: boolean }) {
+  const arrival = arrivalLabel(card)
+  const when =
+    card.variantOf !== undefined
+      ? 'wariant'
+      : card.date
+        ? `${weekday(card.date)} ${formatShortDate(card.date)}`
+        : 'pomysł'
+  // Godziny od–do zamiast czasu trwania: krócej, więc wiersz mieści się w jednej linii.
+  const time = card.time
+    ? `${card.time}${arrival ? ` → ${arrival}` : card.durationMin ? `–${clockAfter(card.time, card.durationMin)}` : ''}`
+    : undefined
+  const by = card.status !== 'booked' && card.booking?.required ? card.booking.by : undefined
+  const tone =
+    card.status === 'missing' ? 'text-amber' : card.status === 'booked' ? 'text-green' : ''
+  const parts: ReactNode[] = [
+    <span key="when" className="flex items-center gap-1 whitespace-nowrap">
+      <CalendarDays className="size-4 text-subtle" aria-hidden="true" />
+      {when}
+    </span>,
+    time && (
+      <span key="time" className="flex items-center gap-1 whitespace-nowrap tabular-nums">
+        <Clock className="size-4 text-subtle" aria-hidden="true" />
+        {time}
+      </span>
+    ),
+    card.amounts.length > 0 && (
+      <AmountBadge key="cost" amounts={card.amounts} date={card.date} plain />
+    ),
+    card.status && (
+      <span key="status" className={cx('font-bold whitespace-nowrap', tone)}>
+        {CARD_STATUS_LABELS[card.status]}
+        {by && ` do ${formatShortDate(by)}`}
+      </span>
+    ),
+  ].filter(Boolean)
+  return (
+    <p
+      className={cx(
+        // Bez kropek między częściami: przy zawinięciu nie zostają na końcu linii.
+        'flex flex-wrap items-center gap-x-3 gap-y-1 text-sm',
+        // Na mapie przy lewej krawędzi, na winiecie; bez mapy wcięty jak wysepki.
+        onMap ? 'px-1 font-bold' : 'px-2',
+      )}
+    >
+      {parts}
+    </p>
+  )
+}
+
+/** Kafel faktu karty: mała etykieta, wartość, dopisek; dotknięcie rozwija edycję pod siatką. */
+function FactTile({
+  icon: Icon,
+  label,
+  value,
+  detail,
+  pressed,
+  empty,
+  onClick,
+}: {
+  icon: LucideIcon
+  label: string
+  value: string
+  detail?: string
+  pressed?: boolean
+  empty?: boolean
+  onClick?: () => void
+}) {
+  const body = (
+    <>
+      <span className="flex items-center gap-1 text-2xs text-subtle">
+        <Icon className="size-3.5" aria-hidden="true" />
+        {label}
+      </span>
+      <b className={cx('tabular-nums', empty && 'font-normal text-muted')}>{value}</b>
+      {detail && <span className="text-xs text-muted">{detail}</span>}
+    </>
+  )
+  const base =
+    'flex min-h-16 flex-col items-start justify-center gap-0.5 rounded-island border px-3 py-2 text-left transition-colors'
+  if (!onClick) return <div className={cx(base, 'border-line bg-panel')}>{body}</div>
+  return (
+    <button
+      type="button"
+      aria-expanded={pressed}
+      onClick={onClick}
+      className={cx(
+        'press',
+        base,
+        pressed
+          ? 'border-accent bg-active'
+          : empty
+            ? 'border-dashed border-line'
+            : 'border-line bg-panel',
+      )}
+    >
+      {body}
+    </button>
+  )
+}
+
 /**
  * Pola karty: „kiedy” jako kafelki dni wyjazdu (plus „pomysł” i „inna data”) i pigułki godziny,
  * czasu i przypomnienia (dotknięcie otwiera pole pod spodem), potem miejsca i dalsze wysepki z
@@ -138,16 +264,22 @@ const WHEN_ICON: Record<TimeKey, LucideIcon> = {
 export function CardSections({
   card,
   onChange,
+  editable = true,
   children,
   addons,
 }: {
   card: CardSnapshot
   onChange: (patch: Partial<EditableCardFields>) => void
+  /** Podgląd karty: bez pól miejsca, pustych pigułek i kafelków dodatków (kafle z bębenkami zostają). */
+  editable?: boolean
   children?: ReactNode
   addons?: ReactNode
 }) {
   const { trip } = useTrip()
   const [editing, setEditing] = useState<TimeKey | null>(null)
+  // Kafel „kiedy” rozwija dni, kafel godziny — pigułki godziny, czasu i przypomnienia.
+  const [openTile, setOpenTile] = useState<'day' | 'time' | null>(null)
+  const toggleTile = (t: 'day' | 'time') => setOpenTile((v) => (v === t ? null : t))
   const [opened, setOpened] = useState<Set<Key>>(new Set())
   const open = (key: Key) => setOpened((s) => new Set(s).add(key))
   // Karta, która powinna mieć pinezkę, a jej nie ma, od razu pokazuje pole miejsca.
@@ -173,126 +305,195 @@ export function CardSections({
   // Wariant nie ma własnej daty (liczy się karta główna), więc nie ma też wyboru dnia.
   const variant = card.variantOf !== undefined
   const days = trip.startDate && trip.endDate ? dateRange(trip.startDate, trip.endDate) : []
-  const otherDate = Boolean(card.date && !days.includes(card.date))
   const pills = whenFields(card).filter((f) => f.key !== 'date' || !days.length)
-  // Wybrany dzień na środku rzędu (przy długim wyjeździe byłby poza ekranem).
-  const dayRow = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const row = dayRow.current
-    const el = row?.querySelector<HTMLElement>('[aria-pressed="true"]')
-    if (row && el) row.scrollLeft = el.offsetLeft - row.clientWidth / 2 + el.clientWidth / 2
-  }, [])
+  // Bębenek: dni wyjazdu i po dwa dni przed i po (lot dzień wcześniej, powrót nocą); data karty spoza
+  // tego zakresu też, żeby nie zniknęła. Pomysł to „do pomysłów” w dolnym pasku arkusza.
+  const wheelDays =
+    trip.startDate && trip.endDate
+      ? [
+          ...new Set([
+            ...dateRange(addDays(trip.startDate, -2), addDays(trip.endDate, 2)),
+            ...(card.date ? [card.date] : []),
+          ]),
+        ].sort()
+      : []
+  const dayBox = useRef<HTMLDivElement>(null)
+  const timeBox = useRef<HTMLDivElement>(null)
+  const [wheelUp, setWheelUp] = useState(false)
+  // Pod kafelkiem musi zmieścić się dymek nad pływającym paskiem arkusza (ok. 96 px), inaczej w górę.
+  const placeWheel = (box: HTMLDivElement | null) => {
+    const scroller = box?.closest('.overflow-y-auto')
+    if (!box || !scroller) return
+    const below = scroller.getBoundingClientRect().bottom - 96 - box.getBoundingClientRect().bottom
+    setWheelUp(below < WHEEL_HEIGHT)
+  }
+  // Dymki z bębenkami zamyka Esc i dotknięcie poza kafelkiem i dymkiem.
+  useDismiss(openTile === 'day' && days.length > 0, () => setOpenTile(null), dayBox)
+  useDismiss(openTile === 'time', () => setOpenTile(null), timeBox)
 
   return (
     <div className="flex flex-col gap-2">
-      <section className="flex flex-col gap-2" aria-label="kiedy">
-        <SectionLabel>kiedy</SectionLabel>
-        {!variant && days.length > 0 && (
-          <div
-            ref={dayRow}
-            className="relative -mx-1 flex gap-1 overflow-x-auto px-1"
-            role="group"
-            aria-label="dzień"
-          >
-            <DayTile
-              active={!card.date}
-              onClick={() => {
-                setEditing(null)
-                onChange({ date: undefined, endDate: undefined })
-              }}
-            >
-              <Lightbulb className="size-4" aria-hidden="true" />
-              <span className="text-2xs">pomysł</span>
-            </DayTile>
-            {days.map((d) => (
-              <DayTile
-                key={d}
-                active={card.date === d}
+      {/* Podgląd: zamiast kafli jeden wiersz pod mapą (FactsLine). */}
+      {editable && (
+        <section className="flex flex-col gap-2" aria-label="kiedy">
+          <div className="grid grid-cols-2 gap-1">
+            <div ref={dayBox} className="relative grid">
+              <FactTile
+                icon={CalendarDays}
+                label="kiedy"
+                pressed={openTile === 'day'}
+                onClick={
+                  variant
+                    ? undefined
+                    : () => {
+                        // Bez dat wyjazdu nie ma kafelków dni: od razu pole daty.
+                        if (!days.length) setEditing(openTile === 'day' ? null : 'date')
+                        else placeWheel(dayBox.current)
+                        toggleTile('day')
+                      }
+                }
+                value={
+                  variant
+                    ? 'wariant'
+                    : card.date
+                      ? `${weekday(card.date)} ${formatShortDate(card.date)}`
+                      : 'pomysł'
+                }
+                detail={
+                  variant
+                    ? 'dzień z karty głównej'
+                    : card.date
+                      ? [
+                          tripDay(trip.startDate, card.date),
+                          card.endDate && `do ${formatShortDate(card.endDate)}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ') || undefined
+                      : 'bez dnia'
+                }
+              />
+              {!variant && openTile === 'day' && days.length > 0 && (
+                <DayWheel
+                  days={wheelDays}
+                  value={card.date}
+                  start={trip.startDate}
+                  end={trip.endDate}
+                  up={wheelUp}
+                  onPick={(date) => {
+                    setEditing(null)
+                    onChange({ date })
+                  }}
+                />
+              )}
+            </div>
+            <div ref={timeBox} className="relative grid">
+              <FactTile
+                icon={Clock}
+                label="godzina"
+                pressed={openTile === 'time'}
+                empty={!card.time}
                 onClick={() => {
-                  setEditing(null)
-                  onChange({ date: d })
+                  placeWheel(timeBox.current)
+                  toggleTile('time')
                 }}
-              >
-                <span className="text-2xs">{weekday(d)}</span>
-                <b className="text-base tabular-nums">{dayOfMonth(d)}</b>
-              </DayTile>
-            ))}
-            <DayTile
-              active={otherDate || editing === 'date'}
-              onClick={() => setEditing(editing === 'date' ? null : 'date')}
-              label="inna data"
-            >
-              <CalendarDays className="size-4" aria-hidden="true" />
-              <span className="text-2xs">
-                {otherDate ? formatShortDate(card.date as string) : 'inna'}
-              </span>
-            </DayTile>
+                value={
+                  card.time
+                    ? arrivalLabel(card)
+                      ? `${card.time} → ${arrivalLabel(card)}`
+                      : card.time
+                    : 'dodaj godzinę'
+                }
+                detail={card.durationMin ? formatDuration(card.durationMin) : undefined}
+              />
+              {openTile === 'time' && (
+                <TimeWheel
+                  time={card.time}
+                  durationMin={card.durationMin}
+                  showDuration={whenFields(card).some((f) => f.key === 'durationMin')}
+                  up={wheelUp}
+                  onTime={(time) => onChange({ time })}
+                  onDuration={(durationMin) => onChange({ durationMin })}
+                />
+              )}
+            </div>
+            {card.amounts.length > 0 && (
+              <div className="island flex min-h-16 flex-col justify-center gap-1 px-3 py-2">
+                <span className="flex items-center gap-1 text-2xs text-subtle">
+                  <Coins className="size-3.5" aria-hidden="true" />
+                  koszt
+                </span>
+                <AmountBadge amounts={card.amounts} date={card.date} className="self-start" />
+              </div>
+            )}
+            <StatusTile card={card} onChange={onChange} wide={card.amounts.length === 0} />
           </div>
-        )}
-        <div className="flex flex-wrap gap-1">
-          {pills
-            .filter((f) => !variant || f.key !== 'date')
-            .map(({ key, label, value }) => {
-              const Icon = WHEN_ICON[key]
-              const set = card[key] !== undefined
-              return set ? (
-                <span
-                  key={key}
-                  className={cx(
-                    pill,
-                    'pr-1 pl-3',
-                    editing === key ? 'border-accent bg-active' : 'border-line bg-panel',
-                  )}
-                >
+          <div className="flex flex-wrap gap-1 empty:hidden">
+            {pills
+              .filter((f) => !variant || f.key !== 'date')
+              // Dzień, godzinę i czas trwania ustawiają bębenki; reszta (przyjazd, przypomnienie…) to pigułki.
+              .filter((f) => !IN_WHEELS.includes(f.key))
+              .map(({ key, label, value }) => {
+                const Icon = WHEN_ICON[key]
+                const set = card[key] !== undefined
+                return set ? (
+                  <span
+                    key={key}
+                    className={cx(
+                      pill,
+                      'pr-1 pl-3',
+                      editing === key ? 'border-accent bg-active' : 'border-line bg-panel',
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={editing === key}
+                      onClick={() => setEditing(editing === key ? null : key)}
+                      className="flex min-h-10 items-center gap-2"
+                    >
+                      <Icon className="size-4 text-muted" aria-hidden="true" />
+                      <b className="tabular-nums">{value(card)}</b>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => clear(key)}
+                      aria-label={`usuń: ${label}`}
+                      className="press hit flex size-8 items-center justify-center rounded-full text-subtle hover:bg-raised hover:text-red"
+                    >
+                      <X className="size-3.5" aria-hidden="true" />
+                    </button>
+                  </span>
+                ) : !editable ? null : (
                   <button
+                    key={key}
                     type="button"
                     aria-pressed={editing === key}
                     onClick={() => setEditing(editing === key ? null : key)}
-                    className="flex min-h-10 items-center gap-2"
+                    className={cx(
+                      pill,
+                      'px-3',
+                      editing === key
+                        ? 'border-accent bg-active text-accent'
+                        : 'border-dashed border-line text-muted hover:text-accent',
+                    )}
                   >
-                    <Icon className="size-4 text-muted" aria-hidden="true" />
-                    <b className="tabular-nums">{value(card)}</b>
+                    <Icon className="size-4" aria-hidden="true" />
+                    {label}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => clear(key)}
-                    aria-label={`usuń: ${label}`}
-                    className="press hit flex size-8 items-center justify-center rounded-full text-subtle hover:bg-raised hover:text-red"
-                  >
-                    <X className="size-3.5" aria-hidden="true" />
-                  </button>
-                </span>
-              ) : (
-                <button
-                  key={key}
-                  type="button"
-                  aria-pressed={editing === key}
-                  onClick={() => setEditing(editing === key ? null : key)}
-                  className={cx(
-                    pill,
-                    'px-3',
-                    editing === key
-                      ? 'border-accent bg-active text-accent'
-                      : 'border-dashed border-line text-muted hover:text-accent',
-                  )}
-                >
-                  <Icon className="size-4" aria-hidden="true" />
-                  {label}
-                </button>
-              )
-            })}
-        </div>
-        {active && (
-          <div className="island fade-in p-2">
-            <Row label={active.label} onClear={() => clear(active.key)}>
-              <FieldInput field={active.key} card={card} onChange={onChange} />
-            </Row>
+                )
+              })}
           </div>
-        )}
-      </section>
+          {active && (
+            <div className="island fade-in p-2">
+              <Row label={active.label} onClear={() => clear(active.key)}>
+                <FieldInput field={active.key} card={card} onChange={onChange} />
+              </Row>
+            </div>
+          )}
+        </section>
+      )}
 
       {places
-        .filter((p) => shown(p.key))
+        .filter((p) => editable && shown(p.key))
         .map(({ key, label }) => (
           <Section
             key={key}
@@ -308,88 +509,83 @@ export function CardSections({
               </button>
             }
           >
-            <LocationField field={key} card={card} onChange={onChange} />
+            <LocationField
+              field={key}
+              card={card}
+              onChange={onChange}
+              // Mapa i nawigacja miejsca karty stoją w nagłówku (PlaceHeader).
+              bare={key === 'location'}
+            />
           </Section>
         ))}
 
       {children}
 
-      <div className="grid grid-cols-4 gap-1">
-        {places
-          .filter((p) => !shown(p.key))
-          .map(({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => open(key)}
-              className={cx(tile, 'border-dashed border-line text-muted hover:text-accent')}
-            >
-              <Icon className="size-5" aria-hidden="true" />
-              <span className="text-2xs">{label}</span>
-            </button>
-          ))}
-        <StatusTile card={card} onChange={onChange} />
-        {addons}
-      </div>
+      {editable && (
+        <div className="grid grid-cols-4 gap-1">
+          {places
+            .filter((p) => !shown(p.key))
+            .map(({ key, label, icon: Icon }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => open(key)}
+                className={cx(tile, 'border-dashed border-line text-muted hover:text-accent')}
+              >
+                <Icon className="size-5" aria-hidden="true" />
+                <span className="text-2xs">{label}</span>
+              </button>
+            ))}
+          {addons}
+        </div>
+      )}
     </div>
   )
 }
 
-function DayTile({
-  active,
-  onClick,
-  label,
-  children,
-}: {
-  active: boolean
-  onClick: () => void
-  label?: string
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      aria-label={label}
-      onClick={onClick}
-      className={cx(
-        'flex min-h-14 min-w-14 shrink-0 flex-col items-center justify-center rounded-island border px-2 leading-tight transition-colors',
-        active ? 'border-accent bg-active text-accent' : 'border-line bg-panel text-muted',
-      )}
-    >
-      {children}
-    </button>
-  )
-}
-
-/** Rezerwacja jednym kafelkiem: brak → „do rezerwacji” (bursztyn) → „zarezerwowane” (zieleń) → brak. */
+/**
+ * Rezerwacja jednym kafelkiem w siatce faktów: brak → „do rezerwacji” (bursztyn) → „zarezerwowane”
+ * (zieleń) → brak. Dopisek: termin z `booking`, gdy jeszcze nie zarezerwowane.
+ */
 function StatusTile({
   card,
   onChange,
+  wide,
 }: {
   card: CardSnapshot
   onChange: (patch: Partial<EditableCardFields>) => void
+  /** Bez kafla kosztu zajmuje cały wiersz. */
+  wide?: boolean
 }) {
   const next =
     card.status === undefined ? 'missing' : card.status === 'missing' ? 'booked' : undefined
   const tone =
     card.status === 'missing' ? 'text-amber' : card.status === 'booked' ? 'text-green' : ''
+  const by = card.status !== 'booked' && card.booking?.required ? card.booking.by : undefined
+  const late = by !== undefined && by < todayLocal()
   return (
     <button
       type="button"
       onClick={() => onChange({ status: next })}
       aria-label={`rezerwacja: ${card.status ? CARD_STATUS_LABELS[card.status] : 'brak'}, zmień`}
       className={cx(
-        tile,
-        card.status
-          ? 'border-line bg-panel'
-          : 'border-dashed border-line text-muted hover:text-accent',
+        'press flex min-h-16 flex-col items-start justify-center gap-0.5 rounded-island border px-3 py-2 text-left transition-colors',
+        wide && 'col-span-2',
+        card.status ? 'border-line bg-panel' : 'border-dashed border-line',
       )}
     >
-      <CalendarCheck className={cx('size-5', tone)} aria-hidden="true" />
-      <span className={cx('text-2xs', card.status && cx('font-bold', tone))}>
-        {card.status ? CARD_STATUS_LABELS[card.status] : 'rezerwacja'}
+      <span className="flex items-center gap-1 text-2xs text-subtle">
+        <CalendarCheck className={cx('size-3.5', tone)} aria-hidden="true" />
+        rezerwacja
       </span>
+      <b className={cx(card.status ? tone : 'font-normal text-muted')}>
+        {card.status ? CARD_STATUS_LABELS[card.status] : 'bez rezerwacji'}
+      </b>
+      {by && (
+        <span className={cx('text-xs', late ? 'text-red' : 'text-muted')}>
+          {late ? `termin minął ${formatShortDate(by)}` : `do ${formatShortDate(by)}`}
+        </span>
+      )}
     </button>
   )
 }
@@ -573,10 +769,13 @@ function LocationField({
   field,
   card,
   onChange,
+  bare = false,
 }: {
   field: 'location' | 'destination'
   card: CardSnapshot
   onChange: (patch: Partial<EditableCardFields>) => void
+  /** Bez mapki i przycisków nawigacji, gdy pokazuje je nagłówek karty. */
+  bare?: boolean
 }) {
   const { trip } = useTrip()
   const location = card[field]
@@ -772,10 +971,10 @@ function LocationField({
           <span className="shrink-0">· sprawdź na mapce</span>
         </span>
       )}
-      {hasCoords && (
+      {hasCoords && !bare && (
         <MiniMap lat={location.lat as number} lng={location.lng as number} className="mt-1" />
       )}
-      {(hasCoords || location?.mapsUrl) && (
+      {(hasCoords || location?.mapsUrl) && !(bare && hasCoords) && (
         <div className="grid grid-cols-2 gap-1">
           {hasCoords && (
             <a

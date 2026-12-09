@@ -164,6 +164,8 @@ export type TripMeta = {
   demoWeather?: DemoWeatherDay[]
   /** Flaga kraju (komponent serwerowy z layoutu, żeby zestaw flag nie trafiał do bundla klienta). */
   flag?: ReactNode
+  /** Kod kraju ISO (np. „HU”): powitanie na „dziś” w języku kraju wyjazdu. */
+  country?: string
 }
 
 type Ctx = {

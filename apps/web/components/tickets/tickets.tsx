@@ -70,6 +70,14 @@ function useWakeLock() {
   }, [])
 }
 
+/** „1 plik”, „2 pliki”, „5 plików”. */
+function filesLabel(n: number) {
+  const tens = n % 100
+  const ones = n % 10
+  if (n === 1) return '1 plik'
+  return `${n} ${ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) ? 'pliki' : 'plików'}`
+}
+
 /** Przycisk „bilety” z liczbą plików na dziś; bez biletów w najbliższych dniach go nie ma. */
 export function TicketsButton({
   start,
@@ -113,7 +121,7 @@ export function TicketsButton({
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-bold">bilety</span>
             <span className="block truncate text-xs text-subtle">
-              {today ? `dziś · ${today}` : 'w najbliższych dniach'}
+              {today ? filesLabel(today) : 'w najbliższych dniach'}
             </span>
           </span>
           <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden="true" />

@@ -2,18 +2,31 @@
 
 import { attachFile, attachmentUrl, detachFile, formatSize, isImage } from '@planer/core'
 import { FileText, Paperclip } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useAttachments, useTrip } from '@/lib/yjs/trip-doc'
 import { AttachmentViewer } from './attachment-viewer'
 
 /** Pliki karty: miniatury, dodawanie (zdjęcie, PDF), pełnoekranowy podgląd. */
-export function CardAttachments({ cardId }: { cardId: string }) {
+export function CardAttachments({
+  cardId,
+  autoPick = false,
+}: {
+  cardId: string
+  /** Od razu wybór pliku (pusty chip „plik” w karcie). */
+  autoPick?: boolean
+}) {
   const { trip, doc } = useTrip()
   const files = useAttachments().filter((a) => a.cardId === cardId)
   const input = useRef<HTMLInputElement>(null)
   const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false })
   const [open, setOpen] = useState<string | null>(null)
   const opened = files.find((f) => f.id === open)
+
+  // Zaraz po dotknięciu chipu: przeglądarka jeszcze pamięta gest, więc okno wyboru się otworzy.
+  useEffect(() => {
+    if (autoPick) input.current?.click()
+  }, [autoPick])
 
   const upload = async (list: FileList | null) => {
     if (!list?.length) return
@@ -46,7 +59,7 @@ export function CardAttachments({ cardId }: { cardId: string }) {
   }
 
   return (
-    <div className="flex flex-col gap-2 border-t border-line px-4 py-3">
+    <div className="flex flex-col gap-2 px-4 py-3">
       {files.length > 0 && (
         <div className="grid grid-cols-3 gap-1">
           {files.map((f) => (
@@ -92,16 +105,19 @@ export function CardAttachments({ cardId }: { cardId: string }) {
         {state.busy ? 'wysyłam…' : '+ plik (bilet, rezerwacja, paragon)'}
       </button>
       {state.error && <span className="text-xs text-red">● {state.error}</span>}
-      {opened && (
-        <AttachmentViewer
-          attachment={opened}
-          onClose={() => setOpen(null)}
-          onDelete={() => {
-            detachFile(doc, opened.id)
-            setOpen(null)
-          }}
-        />
-      )}
+      {/* Portal do `body`: w arkuszu karty pasek z tytułem leży wyżej w warstwach niż jego treść. */}
+      {opened &&
+        createPortal(
+          <AttachmentViewer
+            attachment={opened}
+            onClose={() => setOpen(null)}
+            onDelete={() => {
+              detachFile(doc, opened.id)
+              setOpen(null)
+            }}
+          />,
+          document.body,
+        )}
     </div>
   )
 }

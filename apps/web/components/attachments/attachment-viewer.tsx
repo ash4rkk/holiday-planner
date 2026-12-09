@@ -32,6 +32,7 @@ export function AttachmentViewer({
       role="dialog"
       aria-modal="true"
       aria-label={attachment.name}
+      data-dismiss-keep
       className="fixed inset-0 z-(--z-dialog) flex flex-col bg-bg"
     >
       <div className="flex shrink-0 items-center gap-1 px-px pt-1">

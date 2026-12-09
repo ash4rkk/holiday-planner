@@ -18,17 +18,21 @@ export function CardEditor({
   cardId,
   fragment,
   autoFocus,
+  editable = true,
   onEditor,
 }: {
   cardId: string
   fragment: Y.XmlFragment
   autoFocus?: boolean
+  /** Podgląd karty: treść tylko do czytania (linki i zadania dalej widać). */
+  editable?: boolean
   onEditor?: (editor: Editor | null) => void
 }) {
   const { provider, user } = useTrip()
   const editor = useEditor(
     {
       immediatelyRender: false,
+      editable,
       autofocus: autoFocus ? 'end' : false,
       extensions: [
         // Historia zmian pochodzi z Collaboration (y-undo), więc wbudowane undo jest wyłączone.
@@ -65,6 +69,10 @@ export function CardEditor({
       editor.commands.focus('end')
     }
   }, [editor, cardId, fragment])
+
+  useEffect(() => {
+    editor?.setEditable(editable)
+  }, [editor, editable])
 
   useEffect(() => {
     onEditor?.(editor)

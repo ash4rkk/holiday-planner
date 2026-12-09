@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bookingStale, bookingTodo, parseBooking } from './booking'
+import { bookingStale, bookingSummary, bookingTodo, parseBooking } from './booking'
 
 const now = new Date('2026-11-30T12:00:00Z')
 
@@ -76,5 +76,53 @@ describe('bookingStale', () => {
     const b = parseBooking({ needs_booking: true }, new Date('2026-01-10T12:00:00Z')) as never
     expect(bookingStale(b, now)).toBe(true)
     expect(bookingStale(parseBooking({ needs_booking: true }, now) as never, now)).toBe(false)
+  })
+})
+
+describe('bookingSummary', () => {
+  const card = (id: string, fields: Record<string, unknown> = {}) => ({
+    id,
+    title: id,
+    date: '2026-12-14',
+    ...fields,
+  })
+  const need = (by?: string) => ({ required: true, by, checkedAt: now.toISOString() })
+
+  it('liczy zarezerwowane z wymagających rezerwacji, braki od najpilniejszych', () => {
+    const s = bookingSummary(
+      [
+        card('lot', { status: 'booked' }),
+        card('hotel', { status: 'booked' }),
+        card('termy', { status: 'missing' }),
+        card('opera', { booking: need('2026-12-20') }),
+        card('parlament', { booking: need('2026-12-11'), status: 'missing' }),
+        card('muzeum', { booking: need('2026-12-08') }),
+        card('spacer'),
+      ],
+      '2026-12-09',
+    )
+    expect(s.booked).toBe(2)
+    expect(s.total).toBe(6)
+    expect(s.todo.map((r) => [r.id, r.label, r.late, r.soon])).toEqual([
+      ['muzeum', 'do 8 gru', true, false],
+      ['parlament', 'do 11 gru', false, true],
+      ['opera', 'do 20 gru', false, false],
+      ['termy', 'bez terminu', false, false],
+    ])
+  })
+
+  it('pomija pomysły, warianty, szkice, kosz, pominięte i bilet niepotrzebny', () => {
+    const s = bookingSummary(
+      [
+        card('pomysł', { date: undefined, status: 'missing' }),
+        card('wariant', { variantOf: 'x', status: 'booked' }),
+        card('szkic', { aiDraft: true, status: 'missing' }),
+        card('kosz', { deletedAt: 'x', status: 'booked' }),
+        card('pominięta', { skipped: true, status: 'missing' }),
+        card('wolny wstęp', { booking: { required: false, checkedAt: now.toISOString() } }),
+      ],
+      '2026-12-09',
+    )
+    expect(s).toEqual({ booked: 0, total: 0, todo: [] })
   })
 })

@@ -8,27 +8,22 @@ import {
   type CardSnapshot,
   cardsOf,
   contentOf,
-  daysBetween,
   duplicateOf,
   type EditableCardFields,
   formatShortDate,
   fragmentLines,
+  hasCoords,
   mergeCards,
   moveToIdeas,
-  openingProblem,
-  openingStale,
-  openingSummary,
   todayLocal,
   trashCard,
   updateCard,
 } from '@planer/core'
 import type { Editor } from '@tiptap/react'
-import { ChevronDown, ChevronRight, Lightbulb, Pin, Trash2 } from 'lucide-react'
+import { Check, ChevronRight, Lightbulb, Pencil, Pin, Trash2 } from 'lucide-react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { askChat } from '@/components/ai/chat-panel'
-import { AmountBadge } from '@/components/amounts'
-import { CardAttachments } from '@/components/attachments/card-attachments'
 import { askText } from '@/components/confirm-dialog'
 import { cx } from '@/components/ui'
 import { withUndo } from '@/lib/undo'
@@ -36,11 +31,12 @@ import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
 import { useSheet } from '@/lib/use-sheet'
 import { useWide } from '@/lib/use-wide'
 import { useCards, useTrip } from '@/lib/yjs/trip-doc'
+import { CardChips } from './card-chips'
 import { CardEditor } from './card-editor'
-import { CardSections, Section } from './card-fields'
+import { CardSections, FactsLine, Section } from './card-fields'
 import { FormatToolbar, useKeyboardInset } from './format-toolbar'
 import { LinkPreviewBlock } from './link-preview'
-import { OpeningMark } from './opening-mark'
+import { PlaceHeader } from './place-header'
 import { TYPE_STYLE } from './type-style'
 import { AddVariantChip, VariantBar } from './variant-bar'
 
@@ -65,12 +61,15 @@ export function CardSheet({
   cardId,
   isNew,
   onClose,
+  startInEdit = false,
 }: {
   cardId: string
   isNew: boolean
   onClose: () => void
+  /** Tablica: karta od razu w edycji (tam się planuje); inne widoki zaczynają od podglądu. */
+  startInEdit?: boolean
 }) {
-  const { doc, trip } = useTrip()
+  const { doc } = useTrip()
   const wide = useWide()
   const card = useCards().find((c) => c.id === cardId)
   const cardMap = cardsOf(doc).get(cardId)
@@ -80,7 +79,13 @@ export function CardSheet({
   const tall = expanded || typing
   // Typy jako chipy pod tytułem: od razu w nowej karcie, w starej po dotknięciu kafla typu.
   const [typesOpen, setTypesOpen] = useState(false)
-  const showTypes = isNew || typesOpen
+  // Podgląd albo edycja całej karty (ołówek obok kosza); nowa karta od razu w edycji.
+  const [editMode, setEditMode] = useState(isNew || startInEdit)
+  useEffect(() => {
+    setEditMode(isNew || startInEdit)
+    setTypesOpen(false)
+  }, [cardId, isNew, startInEdit])
+  const showTypes = editMode && (isNew || typesOpen)
 
   const closeRef = useRef(() => {})
   const { closing, dismiss, sheet, backdrop, foot, grip } = useSheet({
@@ -142,24 +147,10 @@ export function CardSheet({
 
   const toIdeas = () => withUndo(doc, 'karta w pomysłach', () => moveToIdeas(doc, cardId))
 
+  const onMap = hasCoords(card)
   const style = TYPE_STYLE[card.type]
   const TypeIcon = style.icon
-  const Close = wide ? ChevronRight : ChevronDown
   const idea = !card.date && card.variantOf === undefined
-  const summary = [
-    CARD_TYPE_LABELS[card.type],
-    card.variantOf !== undefined
-      ? 'wariant'
-      : card.date
-        ? [dayNumber(trip.startDate, card.date), formatShortDate(card.date)]
-            .filter(Boolean)
-            .join(' · ')
-        : 'pomysł',
-    card.time,
-  ]
-    .filter(Boolean)
-    .join(' · ')
-
   return (
     <SheetPortal>
       {!wide && (
@@ -189,65 +180,142 @@ export function CardSheet({
         )}
         style={wide ? { width: CARD_PANEL_WIDTH } : undefined}
       >
-        {!wide && (
+        {/* Z mapą pasek leży na niej, mapa sięga krawędzi arkusza. */}
+        <div className={cx(onMap ? 'absolute inset-x-0 top-0 z-10' : 'relative shrink-0')}>
+          {/* Winieta od góry: tytuł i ikony czytelne na jasnych i ruchliwych kafelkach. */}
+          {onMap && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-24 rounded-t-island bg-linear-to-b from-bg via-bg/70 to-transparent"
+            />
+          )}
+          {!wide && (
+            <div
+              {...grip}
+              aria-hidden="true"
+              // Uchwyt leży na pasku (wąski, żeby nie zasłaniał tytułu): pasek jest pod samą górą.
+              className="absolute top-0 left-1/2 z-10 flex h-6 w-24 -translate-x-1/2 touch-none items-center justify-center"
+            >
+              {/* Na mapie jaśniejszy, inaczej ginie w ciemnych kafelkach. */}
+              <span
+                className={cx('h-1 w-10 rounded-full', onMap ? 'bg-muted shadow-float' : 'bg-line')}
+              />
+            </div>
+          )}
           <div
             {...grip}
-            aria-hidden="true"
-            className="flex h-6 shrink-0 touch-none items-center justify-center"
-          >
-            <span className="h-1 w-10 rounded-full bg-line" />
-          </div>
-        )}
-        <div
-          {...grip}
-          className={cx('flex shrink-0 items-center gap-1 p-1', !wide && 'touch-none')}
-        >
-          <button
-            type="button"
-            onClick={dismiss}
-            aria-label="zamknij kartę"
-            className="press island flex size-11 items-center justify-center text-muted hover:text-accent"
-          >
-            <Close className="size-5" aria-hidden="true" />
-          </button>
-          {isNew && <span className="px-2 font-bold">nowa karta</span>}
-          <span className="flex-1" />
-          <button
-            type="button"
-            onClick={() => change({ pinned: !card.pinned })}
-            aria-pressed={card.pinned}
-            aria-label={card.pinned ? 'odepnij' : 'przypnij'}
-            title={card.pinned ? 'odepnij' : 'przypnij'}
             className={cx(
-              'press flex size-11 items-center justify-center transition-colors hover:text-accent',
-              card.pinned ? 'text-accent' : 'text-muted',
+              'relative flex shrink-0 items-center gap-1 px-1 pt-1.5 pb-1',
+              !wide && 'touch-none',
             )}
           >
-            <Pin className="size-5" aria-hidden="true" />
-          </button>
-          {/* Kosz zawsze ostatni: inne przyciski mogą znikać, a ten nie zmienia miejsca. */}
-          <button
-            type="button"
-            onClick={() => remove()}
-            aria-label="do kosza"
-            title="do kosza"
-            className="press flex size-11 items-center justify-center text-muted hover:text-red"
-          >
-            <Trash2 className="size-5" aria-hidden="true" />
-          </button>
+            {/* Na telefonie arkusz zamyka przeciągnięcie w dół i dotknięcie obok. */}
+            {wide && (
+              <button
+                type="button"
+                onClick={dismiss}
+                aria-label="zamknij kartę"
+                className="press island flex size-11 items-center justify-center text-muted hover:text-accent"
+              >
+                <ChevronRight className="size-5" aria-hidden="true" />
+              </button>
+            )}
+            {/* Ikona typu przed tytułem: dotknięcie rozwija wybór typu pod treścią. */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditMode(true)
+                setTypesOpen((v) => !editMode || !v)
+              }}
+              aria-expanded={showTypes}
+              aria-label={`typ: ${CARD_TYPE_LABELS[card.type]}, zmień`}
+              title={CARD_TYPE_LABELS[card.type]}
+              className={cx(
+                // Mała, na tle arkusza; obszar dotyku 44 × 44 daje .hit.
+                'press hit ml-2 flex size-7 shrink-0 items-center justify-center rounded-small bg-bg',
+                style.text,
+              )}
+            >
+              <TypeIcon className="size-4" aria-hidden="true" />
+            </button>
+            {/* Tytuł to pierwsza linia treści: dotknięcie włącza edycję i przenosi do niej. */}
+            <button
+              type="button"
+              onClick={() => {
+                setEditMode(true)
+                requestAnimationFrame(() => editor?.commands.focus('start'))
+              }}
+              className="min-h-11 min-w-0 flex-1 truncate px-1 text-left font-bold"
+            >
+              {card.title || (isNew ? 'nowa karta' : '')}
+            </button>
+            <button
+              type="button"
+              onClick={() => change({ pinned: !card.pinned })}
+              aria-pressed={card.pinned}
+              aria-label={card.pinned ? 'odepnij' : 'przypnij'}
+              title={card.pinned ? 'odepnij' : 'przypnij'}
+              className={cx(
+                'press flex size-11 items-center justify-center transition-colors hover:text-accent',
+                card.pinned ? 'text-accent' : 'text-muted',
+              )}
+            >
+              <Pin className="size-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (editMode) {
+                  editor?.commands.blur()
+                  setTyping(false)
+                  setTypesOpen(false)
+                }
+                setEditMode(!editMode)
+              }}
+              aria-pressed={editMode}
+              aria-label={editMode ? 'zakończ edycję' : 'edytuj kartę'}
+              title={editMode ? 'zakończ edycję' : 'edytuj kartę'}
+              className={cx(
+                'press flex size-11 items-center justify-center rounded-island transition-colors hover:text-accent',
+                editMode ? 'bg-active text-accent' : 'text-muted',
+              )}
+            >
+              {editMode ? (
+                <Check className="size-5" aria-hidden="true" />
+              ) : (
+                <Pencil className="size-5" aria-hidden="true" />
+              )}
+            </button>
+            {/* Kosz zawsze ostatni: inne przyciski mogą znikać, a ten nie zmienia miejsca. */}
+            <button
+              type="button"
+              onClick={() => remove()}
+              aria-label="do kosza"
+              title="do kosza"
+              className="press flex size-11 items-center justify-center text-muted hover:text-red"
+            >
+              <Trash2 className="size-5" aria-hidden="true" />
+            </button>
+          </div>
         </div>
 
         <div
-          onFocusCapture={(e) => opensKeyboard(e.target) && setTyping(true)}
-          onClickCapture={(e) => opensKeyboard(e.target) && setTyping(true)}
+          onFocusCapture={(e) => editMode && opensKeyboard(e.target) && setTyping(true)}
+          onClickCapture={(e) => editMode && opensKeyboard(e.target) && setTyping(true)}
           onBlurCapture={(e) => {
             if (!e.relatedTarget || !opensKeyboard(e.relatedTarget)) setTyping(false)
           }}
           className="flex flex-1 flex-col gap-2 overflow-y-auto overscroll-y-contain px-1 pb-[calc(96px+var(--sheet-hidden,0px))] [&>*]:shrink-0"
         >
+          {/* Podgląd: dzień i godzina na mapie; karta bez miejsca ma je w zwykłym wierszu. */}
+          <PlaceHeader card={card} facts={editMode ? undefined : <FactsLine card={card} onMap />} />
           <VariantBar card={card} />
+          {!editMode && !onMap && <FactsLine card={card} />}
           <div
-            className={cx('island overflow-hidden', card.aiDraft && 'border-dashed border-accent')}
+            className={cx(
+              'island relative overflow-hidden',
+              card.aiDraft && 'border-dashed border-accent',
+            )}
           >
             {card.aiDraft && (
               <div className="flex flex-wrap items-center gap-2 border-b border-dashed border-accent px-4 py-2 text-xs">
@@ -268,34 +336,21 @@ export function CardSheet({
                 </button>
               </div>
             )}
-            <div className="flex items-start pt-3 pl-3">
-              <button
-                type="button"
-                onClick={() => setTypesOpen((v) => !v)}
-                aria-expanded={showTypes}
-                aria-label={`typ: ${CARD_TYPE_LABELS[card.type]}, zmień`}
-                title={CARD_TYPE_LABELS[card.type]}
-                className={cx(
-                  'press flex size-14 shrink-0 items-center justify-center rounded-island transition-colors',
-                  style.chip,
-                )}
-              >
-                <TypeIcon className="size-7" aria-hidden="true" />
-              </button>
-              <div className="min-w-0 flex-1 -mt-3">
-                {/* Panel zostaje przy zmianie karty, żeby nie grał animacji; edytor i pola są per karta. */}
-                <CardEditor
-                  key={cardId}
-                  cardId={cardId}
-                  fragment={contentOf(cardMap)}
-                  autoFocus={isNew}
-                  onEditor={setEditor}
-                />
-              </div>
+            {/* Tytuł stoi w pasku u góry; w edytorze widać go dopiero przy pisaniu. */}
+            <div className={cx('min-w-0', card.title && 'hide-title')}>
+              {/* Panel zostaje przy zmianie karty, żeby nie grał animacji; edytor i pola są per karta. */}
+              <CardEditor
+                key={cardId}
+                cardId={cardId}
+                fragment={contentOf(cardMap)}
+                autoFocus={isNew}
+                editable={editMode}
+                onEditor={setEditor}
+              />
             </div>
-            <p className={cx('pr-4 pb-3 pl-[84px] text-xs', style.text)}>{summary}</p>
             {card.linkPreview && <LinkPreviewBlock preview={card.linkPreview} />}
           </div>
+          <CardChips card={card} onStatus={(status) => change({ status })} />
 
           {showTypes && (
             <div
@@ -334,21 +389,13 @@ export function CardSheet({
             key={cardId}
             card={card}
             onChange={change}
+            editable={editMode}
             addons={<AddVariantChip card={card} />}
           >
-            {card.amounts.length > 0 && (
-              <Section label="koszt">
-                <AmountBadge amounts={card.amounts} date={card.date} className="self-start" />
-              </Section>
-            )}
-            <OpeningSection card={card} />
             <BookingSection card={card} />
             <DuplicateSection card={card} />
-            <section className="island overflow-hidden">
-              <CardAttachments cardId={cardId} />
-            </section>
           </CardSections>
-          <SaveAsTemplate card={card} editor={editor} />
+          {editMode && <SaveAsTemplate card={card} editor={editor} />}
         </div>
 
         <div
@@ -391,13 +438,6 @@ export function CardSheet({
       </div>
     </SheetPortal>
   )
-}
-
-/** „dzień 3” dla daty w wyjeździe (bez dat wyjazdu albo poza nim — nic). */
-function dayNumber(start: string | null, date: string): string | undefined {
-  if (!start) return undefined
-  const n = daysBetween(start, date) + 1
-  return n >= 1 ? `dzień ${n}` : undefined
 }
 
 /**
@@ -459,57 +499,6 @@ function SaveAsTemplate({ card, editor }: { card: CardSnapshot; editor: Editor |
           ? '● nie udało się zapisać szablonu'
           : 'zapisz jako szablon ›'}
     </button>
-  )
-}
-
-/**
- * Godziny otwarcia karty: sprawdzone przez AI i zapisane na niej, z etykietą, gdy godzina karty nie
- * gra. Bez godzin — jedno dotknięcie wysyła pytanie do czatu (sprawdzi stronę obiektu).
- */
-function OpeningSection({ card }: { card: CardSnapshot }) {
-  const place = card.location?.name ?? card.title
-  if (!card.opening)
-    return card.type === 'sight' || card.type === 'food' ? (
-      <Section label="godziny otwarcia">
-        <button
-          type="button"
-          onClick={() => askChat(`sprawdź godziny otwarcia: ${place}`)}
-          className="press self-start rounded-small border border-accent px-2 py-1 text-xs font-bold text-accent"
-        >
-          sprawdź w sieci ›
-        </button>
-      </Section>
-    ) : null
-  const problem = openingProblem(card)
-  const stale = openingStale(card.opening)
-  return (
-    <Section label="godziny otwarcia">
-      <p className="text-sm">{openingSummary(card.opening)}</p>
-      {card.opening.note && <p className="text-xs text-muted">{card.opening.note}</p>}
-      {problem && <OpeningMark card={card} className="self-start" />}
-      {stale && (
-        <button
-          type="button"
-          onClick={() => askChat(`sprawdź godziny otwarcia: ${place}`)}
-          className="press self-start rounded-small border border-amber px-2 py-1 text-xs font-bold text-amber"
-        >
-          sprawdzone dawno — sprawdź ponownie ›
-        </button>
-      )}
-      <p className="flex items-center gap-2 text-2xs text-subtle">
-        sprawdzone {formatShortDate(card.opening.checkedAt.slice(0, 10))}
-        {card.opening.source && (
-          <a
-            href={card.opening.source}
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent underline"
-          >
-            strona ›
-          </a>
-        )}
-      </p>
-    </Section>
   )
 }
 

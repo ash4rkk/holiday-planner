@@ -154,7 +154,8 @@ const DAY_PAD = { left: 64, right: 28, top: 44, bottom: 20 }
 // Najmniejszy odstęp między ramkami dni.
 const DAY_SPACE = 28
 // Belki noclegów nad dniami: wysokość i odstęp między rzędami.
-const STAY_H = 40
+// Kafel noclegu (dwie linie) i klamra pod nim (`stay-node.tsx`).
+const STAY_H = 64
 const STAY_GAP = 8
 const HOLD_MENU_MS = 500
 // Rozgałęzienie: warianty w pełnym rozmiarze obok karty głównej; kolejne dni odsuwają się w bok.
@@ -443,76 +444,6 @@ function BoardCanvas() {
     })
   }, [days, nodes, trip.startDate, trip.endDate, branchWidth, shiftAt, now?.date])
 
-  // Noclegi jako belki nad dniami: od dnia zameldowania do ostatniej nocy. Nakładające się noclegi
-  // idą rząd wyżej i dostają czerwoną obwódkę.
-  const stayNodes = useMemo((): Node[] => {
-    const stays = live
-      .filter(isBandStay)
-      .sort((a, b) => (a.date as string).localeCompare(b.date as string))
-    if (!stays.length || !dayNodes.length) return []
-    const columns = dayNodes.map((n) => ({
-      date: (n.data as { date: string }).date,
-      x: n.position.x,
-      r: n.position.x + (n.width ?? 0),
-      y: n.position.y,
-    }))
-    const top = Math.min(...columns.map((c) => c.y))
-    const rows: string[] = []
-    return stays.flatMap((stay): Node[] => {
-      const from = stay.date as string
-      const to = stay.endDate && stay.endDate > from ? stay.endDate : addDays(from, 1)
-      const covered = columns.filter((c) => c.date >= from && c.date < to)
-      if (!covered.length) return []
-      let row = rows.findIndex((end) => end <= from)
-      if (row === -1) {
-        row = rows.length
-        rows.push(to)
-      } else rows[row] = to
-      const x = Math.min(...covered.map((c) => c.x))
-      const r = Math.max(...covered.map((c) => c.r))
-      return [
-        {
-          id: `stay:${stay.id}`,
-          type: 'stay',
-          position: { x, y: top - (row + 1) * (STAY_H + STAY_GAP) },
-          width: r - x,
-          height: STAY_H,
-          zIndex: 1,
-          selectable: false,
-          draggable: false,
-          focusable: false,
-          className: now && to <= now.date ? 'is-past' : undefined,
-          data: {
-            card: stay,
-            nights: daysBetween(from, to),
-            clash: row > 0,
-            cutStart: covered[0]?.date !== from,
-            cutEnd: covered.at(-1)?.date !== addDays(to, -1),
-          },
-        },
-      ]
-    })
-  }, [live, dayNodes, now])
-
-  // Przypięte bez dnia: rząd nad dniami i noclegami. Miejsce liczone tylko przy rysowaniu (jak
-  // belki noclegów), więc nie nakładają się na kolumny dni, które „ułóż wg dni” przesuwa.
-  const pinnedBand = useMemo(() => {
-    const band = new Map<string, { x: number; y: number }>()
-    const pinned = onBoard
-      .filter((c) => c.pinned && !c.date && !c.frameId)
-      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
-    const frames = [...dayNodes, ...stayNodes]
-    if (!pinned.length || !frames.length) return band
-    const top = Math.min(...frames.map((n) => n.position.y))
-    const tallest = Math.max(...pinned.map((c) => c.h ?? CARD_SIZE.h))
-    let x = Math.min(...dayNodes.map((n) => n.position.x)) + DAY_PAD.left
-    for (const c of pinned) {
-      band.set(c.id, { x, y: top - DAY_SPACE - tallest })
-      x += (c.w ?? CARD_SIZE.w) + DAY_SPACE
-    }
-    return band
-  }, [onBoard, dayNodes, stayNodes])
-
   // Linia „teraz” w dzisiejszej kolumnie wg godziny: w trakcie karty ją przecina, w przerwie stoi
   // proporcjonalnie do czasu, który z przerwy minął.
   const nowNode = useMemo((): Node[] => {
@@ -726,6 +657,94 @@ function BoardCanvas() {
         }),
     [columns, frameTop, trip.startDate, trip.endDate, now, dragCard],
   )
+  // Noclegi nad dniami: od dnia zameldowania do dnia wymeldowania. Nakładające się noclegi
+  // idą rząd wyżej i dostają czerwoną obwódkę.
+  const stayNodes = useMemo((): Node[] => {
+    const stays = live
+      .filter(isBandStay)
+      .sort((a, b) => (a.date as string).localeCompare(b.date as string))
+    // Także puste dni: nocleg obejmuje je tak samo (bez nich belka kończyła się przed pustym dniem).
+    const frames = [...dayNodes, ...emptyDayNodes]
+    if (!stays.length || !frames.length) return []
+    const columns = frames
+      .map((n) => ({
+        date: (n.data as { date: string }).date,
+        x: n.position.x,
+        r: n.position.x + (n.width ?? 0),
+        y: n.position.y,
+      }))
+      // Puste dni dochodzą na końcu listy: pierwszy i ostatni dzień pobytu biorę wg daty.
+      .sort((a, b) => a.date.localeCompare(b.date))
+    const top = Math.min(...columns.map((c) => c.y))
+    const rows: string[] = []
+    const endOf = (stay: CardSnapshot) => {
+      const from = stay.date as string
+      return stay.endDate && stay.endDate > from ? stay.endDate : addDays(from, 1)
+    }
+    // Dzień przeprowadzki (wymeldowanie z jednego, zameldowanie w drugim): klamry dzielą go po połowie.
+    const checkIns = new Set(stays.map((s) => s.date as string))
+    const checkOuts = new Set(stays.map(endOf))
+    return stays.flatMap((stay): Node[] => {
+      const from = stay.date as string
+      const to = endOf(stay)
+      // Razem z dniem wymeldowania: tego dnia też jesteś w noclegu (do godziny wymeldowania).
+      const covered = columns.filter((c) => c.date >= from && c.date <= to)
+      if (!covered.length) return []
+      let row = rows.findIndex((end) => end <= from)
+      if (row === -1) {
+        row = rows.length
+        rows.push(to)
+      } else rows[row] = to
+      const first = covered[0] as (typeof covered)[number]
+      const last = covered.at(-1) as (typeof covered)[number]
+      const x =
+        first.date === from && checkOuts.has(from)
+          ? (first.x + first.r) / 2 + STAY_GAP / 2
+          : first.x
+      const r = last.date === to && checkIns.has(to) ? (last.x + last.r) / 2 - STAY_GAP / 2 : last.r
+      return [
+        {
+          id: `stay:${stay.id}`,
+          type: 'stay',
+          position: { x, y: top - (row + 1) * (STAY_H + STAY_GAP) },
+          width: r - x,
+          height: STAY_H,
+          zIndex: 1,
+          selectable: false,
+          draggable: false,
+          focusable: false,
+          className: now && to <= now.date ? 'is-past' : undefined,
+          data: {
+            card: stay,
+            nights: daysBetween(from, to),
+            clash: row > 0,
+            cutStart: covered[0]?.date !== from,
+            cutEnd: covered.at(-1)?.date !== to,
+          },
+        },
+      ]
+    })
+  }, [live, dayNodes, emptyDayNodes, now])
+
+  // Przypięte bez dnia: rząd nad dniami i noclegami. Miejsce liczone tylko przy rysowaniu (jak
+  // belki noclegów), więc nie nakładają się na kolumny dni, które „ułóż wg dni” przesuwa.
+  const pinnedBand = useMemo(() => {
+    const band = new Map<string, { x: number; y: number }>()
+    const pinned = onBoard
+      .filter((c) => c.pinned && !c.date && !c.frameId)
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    const frames = [...dayNodes, ...stayNodes]
+    if (!pinned.length || !frames.length) return band
+    const top = Math.min(...frames.map((n) => n.position.y))
+    const tallest = Math.max(...pinned.map((c) => c.h ?? CARD_SIZE.h))
+    let x = Math.min(...dayNodes.map((n) => n.position.x)) + DAY_PAD.left
+    for (const c of pinned) {
+      band.set(c.id, { x, y: top - DAY_SPACE - tallest })
+      x += (c.w ?? CARD_SIZE.w) + DAY_SPACE
+    }
+    return band
+  }, [onBoard, dayNodes, stayNodes])
+
   const slotNodes = useMemo((): Node[] => {
     if (!dragCard) return []
     return columns.flatMap((column): Node[] => {
@@ -1991,7 +2010,7 @@ function BoardCanvas() {
       )}
 
       {sheet.openId && (
-        <CardSheet cardId={sheet.openId} isNew={sheet.isNew} onClose={sheet.close} />
+        <CardSheet cardId={sheet.openId} isNew={sheet.isNew} onClose={sheet.close} startInEdit />
       )}
     </BoardContext.Provider>
   )

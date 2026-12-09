@@ -42,6 +42,7 @@ export default async function TripLayout({ params, children }: LayoutProps<'/tri
         timezone,
         packingDays,
         demoWeather: trip.demoWeather ?? undefined,
+        country: trip.country ?? undefined,
         flag: trip.country ? <Flag country={trip.country} className="h-3.5 w-[21px]" /> : undefined,
       }}
       user={{ name: user.name, color: user.color }}

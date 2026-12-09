@@ -14,12 +14,19 @@ let pendingBack: Promise<void> = Promise.resolve()
 
 export function useCardSheet() {
   const pathname = usePathname()
-  const openId = useSearchParams().get('card')
+  // Widok schowany przez router w <Activity> dostaje bieżący adres i wspólne `?card=`: bez tego
+  // Tablica w tle też otwierała swój arkusz (od razu w edycji) przy karcie otwartej na „dziś”.
+  // Arkusz tylko pod adresem, pod którym widok powstał.
+  const own = useRef(pathname)
+  const param = useSearchParams().get('card')
+  const openId = pathname === own.current ? param : null
   const openedHere = useRef(false)
   const [newId, setNewId] = useState<string | null>(null)
 
   const open = (id: string, isNew = false) => {
-    if (isNew) setNewId(id)
+    // Zwykłe otwarcie zdejmuje znacznik nowej karty: bez tego ta karta otwarta później (np. po
+    // przełączeniu na inną kartę bez zamykania) wracałaby od razu w edycji.
+    setNewId(isNew ? id : null)
     // history.back() z zamknięcia kończy się asynchronicznie — gdyby nowa karta weszła wcześniej,
     // spóźnione „wstecz” zdjęłoby właśnie ją.
     void pendingBack.then(() => {

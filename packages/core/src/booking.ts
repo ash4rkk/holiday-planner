@@ -1,5 +1,5 @@
 import type { CardSnapshot } from './cards'
-import { formatShortDate, isIsoDate } from './dates'
+import { daysBetween, formatShortDate, isIsoDate } from './dates'
 import { checkStale } from './opening'
 import { safeUrl } from './proposals'
 
@@ -67,5 +67,77 @@ export function bookingTodo(
   return {
     label: `bilety do ${formatShortDate(booking.by)}`,
     late: booking.by < today,
+  }
+}
+
+export type BookingRow = {
+  id: string
+  title: string
+  /** „do 11 gru” albo „bez terminu”. */
+  label: string
+  /** Termin minął. */
+  late: boolean
+  /** Do terminu najwyżej `BOOKING_LEAD_DAYS` dni. */
+  soon: boolean
+}
+
+export type BookingSummary = {
+  booked: number
+  total: number
+  /** Co jeszcze do zarezerwowania: najpierw po terminie, potem wg terminu, na końcu bez terminu. */
+  todo: BookingRow[]
+}
+
+/**
+ * Rezerwacje wyjazdu: ile kart zarezerwowanych z wszystkich, które rezerwacji wymagają. Liczą się
+ * karty w planie (z dniem, bez wariantów, szkiców, kosza i pominiętych). Do zrobienia jest karta
+ * ze statusem „do rezerwacji” albo z biletem wymaganym przez `booking` (sprawdzone przez AI).
+ */
+export function bookingSummary(
+  cards: Pick<
+    CardSnapshot,
+    | 'id'
+    | 'title'
+    | 'date'
+    | 'status'
+    | 'booking'
+    | 'deletedAt'
+    | 'skipped'
+    | 'variantOf'
+    | 'aiDraft'
+  >[],
+  today: string,
+): BookingSummary {
+  let booked = 0
+  const todo: (BookingRow & { by?: string; date: string })[] = []
+  for (const c of cards) {
+    if (!c.date || c.deletedAt || c.skipped || c.variantOf || c.aiDraft) continue
+    if (c.status === 'booked') {
+      booked++
+      continue
+    }
+    if (c.status !== 'missing' && !bookingTodo(c, today)) continue
+    const by = c.booking?.required ? c.booking.by : undefined
+    const left = by ? daysBetween(today, by) : undefined
+    todo.push({
+      id: c.id,
+      title: c.title || 'bez tytułu',
+      label: by ? `do ${formatShortDate(by)}` : 'bez terminu',
+      late: left !== undefined && left < 0,
+      soon: left !== undefined && left >= 0 && left <= BOOKING_LEAD_DAYS,
+      by,
+      date: c.date,
+    })
+  }
+  todo.sort(
+    (a, b) =>
+      Number(b.late) - Number(a.late) ||
+      (a.by && b.by ? a.by.localeCompare(b.by) : Number(Boolean(b.by)) - Number(Boolean(a.by))) ||
+      a.date.localeCompare(b.date),
+  )
+  return {
+    booked,
+    total: booked + todo.length,
+    todo: todo.map(({ by: _by, date: _date, ...row }) => row),
   }
 }

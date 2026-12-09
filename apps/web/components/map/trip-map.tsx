@@ -7,7 +7,6 @@ import {
   type CardType,
   type DayGap,
   dayRoute,
-  decodePolyline,
   fanOffsets,
   formatDayHeader,
   hasCoords,
@@ -18,7 +17,6 @@ import {
   navigationUrl,
   routeMarks,
   todayLocal,
-  vehicleKind,
 } from '@planer/core'
 import { Navigation, SquarePen } from 'lucide-react'
 import type { GeoJSONSource, Map as MapLibreMap, MapMouseEvent, Marker } from 'maplibre-gl'
@@ -43,6 +41,7 @@ import { useSettledCards, useTrip } from '@/lib/yjs/trip-doc'
 import { type CachedMap, keepMap, takeMap } from './map-cache'
 import { cssVar, themeMap, useMapStyle } from './map-style'
 import { loadMapLibre } from './maplibre'
+import { legFeatures, lineFeature, ROUTE_KINDS, ROUTE_STYLE } from './route-style'
 
 const TYPE_VAR: Record<CardType, string> = {
   stay: '--plum',
@@ -60,59 +59,9 @@ const STOP_TAP_PX = 16
 // Nazwy linii dopiero po przybliżeniu: na mapie całego dnia zasłoniłyby trasę.
 const LINE_LABEL_ZOOM = 13
 
-// Rodzaje linii trasy dnia: przejazdy ciągłe w kolorze pojazdu, pieszo w kropki, brak połączenia
-// przerywany.
-const ROUTE_KINDS = [
-  'plan',
-  'walk',
-  'drive',
-  'transit',
-  'bus',
-  'tram',
-  'metro',
-  'rail',
-  'ferry',
-] as const
-type RouteKind = (typeof ROUTE_KINDS)[number]
-const ROUTE_STYLE: Record<RouteKind, { color: string; label: string; dash?: number[] }> = {
-  transit: { color: '--blue', label: 'komunikacja' },
-  tram: { color: '--lavender', label: 'tramwaj' },
-  metro: { color: '--blue', label: 'metro' },
-  bus: { color: '--teal', label: 'autobus' },
-  rail: { color: '--orange', label: 'pociąg' },
-  // Linie tras bez kolorów stanów; prom jak metro, ale przerywany.
-  ferry: { color: '--blue', label: 'prom', dash: [3, 1.5] },
-  walk: { color: '--muted', label: 'pieszo', dash: [0.5, 2] },
-  drive: { color: '--plum', label: 'autem' },
-  plan: { color: '--subtle', label: 'brak połączenia', dash: [1.5, 2] },
-}
-
-const lineFeature = (kind: RouteKind, coordinates: number[][]) => ({
-  type: 'Feature' as const,
-  properties: { kind },
-  geometry: { type: 'LineString' as const, coordinates },
-})
-
 /** Linie trasy dnia: każdy krok w swoim kolorze; bez planu prosta między punktami. */
 function routeFeatures(legs: DayGap[], plans: Record<string, LegPlan | null>, stops: MappedCard[]) {
-  const features = legs.flatMap((leg) => {
-    const plan = plans[leg.id]
-    if (!leg.route) return []
-    if (!plan)
-      return [
-        lineFeature('plan', [
-          [leg.route.from.lng, leg.route.from.lat],
-          [leg.route.to.lng, leg.route.to.lat],
-        ]),
-      ]
-    const steps = plan.steps.flatMap((s) =>
-      (s.lines ?? []).map((l) =>
-        lineFeature(s.kind === 'transit' ? vehicleKind(s) : 'walk', decodePolyline(l)),
-      ),
-    )
-    if (steps.length) return steps
-    return plan.polyline ? [lineFeature(plan.mode, decodePolyline(plan.polyline))] : []
-  })
+  const features = legs.flatMap((leg) => legFeatures(leg, plans[leg.id]))
   if (features.length) return features
   return stops.length > 1
     ? [

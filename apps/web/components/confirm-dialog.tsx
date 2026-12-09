@@ -21,6 +21,7 @@ export function DialogFrame({
   return createPortal(
     <div
       ref={exit}
+      data-dismiss-keep
       className="fade-in fixed inset-0 z-(--z-dialog) flex items-center justify-center p-4"
     >
       <button
