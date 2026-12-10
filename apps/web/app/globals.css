@@ -524,7 +524,8 @@ body {
   animation: draw 320ms ease-out 260ms both;
 }
 .planer-board {
-  --xy-background-color: var(--bg);
+  /* Przezroczyste: pod siatką kropek to samo tło co w reszcie aplikacji (poświaty z .app::before i pył). */
+  --xy-background-color: transparent;
   --xy-background-pattern-color: var(--sel);
   --xy-connectionline-stroke: var(--accent);
   --xy-connectionline-stroke-width: 2;

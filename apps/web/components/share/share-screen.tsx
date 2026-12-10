@@ -97,6 +97,10 @@ export function ShareScreen({ trips }: { trips: TripOption[] }) {
 
   const leave = useCallback(async () => {
     if (share && share.id !== 'query') await shareStore.delete('pending', share.id)
+    // Anulowanie wraca tam, skąd udostępniono (Mapy). Zamknąć da się tylko okno otwarte
+    // z udostępnienia — gdy przeglądarka odmówi, zostaje lista wyjazdów.
+    window.close()
+    await sleep(300)
     router.replace('/trips')
   }, [share, router])
 
