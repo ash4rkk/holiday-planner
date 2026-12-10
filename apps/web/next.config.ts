@@ -44,6 +44,15 @@ const nextConfig: NextConfig = {
           { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
         ],
       },
+      // Worker z public/serwist (scripts/build-sw.mjs) obsługuje całą aplikację, nie tylko /serwist/,
+      // i nie może utknąć w żadnym cache po drodze — inaczej telefony zostają przy starej wersji.
+      {
+        source: '/serwist/:file*',
+        headers: [
+          { key: 'Service-Worker-Allowed', value: '/' },
+          { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
+        ],
+      },
     ]
   },
 }

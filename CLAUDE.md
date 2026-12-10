@@ -115,7 +115,7 @@ pnpm db:sample           # przykład „Lizbona (przykład)” z datami od dziś
 - Bez `useDeferredValue` i `startTransition` dla zwykłych odświeżeń danych: React traktuje je jak przejście, a `<ViewTransition>` w layoucie `(app)` przenika wtedy cały ekran (panel karty migał przy każdym znaku). Tło pod otwartą kartą: `useSettledCards`.
 - Nie dawaj `transition`/`transition-duration` na `*`: domyślna właściwość to `all`, więc Tablica spóźniała się o czas przejścia.
 - Style komponentów typu `.island` trzymaj w `@layer components`, inaczej wygrywają z klasami Tailwind.
-- Service worker działa tylko w buildzie produkcyjnym (`next build && next start`); w `next dev` jest wyłączony.
+- Service worker działa tylko w buildzie produkcyjnym (`pnpm build && next start`); w `next dev` jest wyłączony. `sw.js` buduje `scripts/build-sw.mjs` po `next build` do `public/serwist/` — nie wracaj do trasy `createSerwistRoute`: przy `cacheComponents` Next nie robi z niej plików statycznych, a obraz standalone nie ma `app/sw.ts` ani esbuild, więc produkcja nie umiała podać nowego workera i telefony zostawały przy starym (stąd `ERR_FAILED` przy udostępnianiu).
 - `pnpm dev` dla sync/worker uruchamia `tsx watch` jako osobny proces `node` — zabicie powłoki go nie zatrzymuje; przy testach sprawdzaj `ps`, bo stary worker potrafi przejąć przypomnienia.
 - Wartości z `;` w `.env` (np. `USER_NAMES`) w cudzysłowie, inaczej `source .env` w powłoce je ucina.
 - W zsh nie używaj zmiennej `path` w skryptach (to tablica powiązana z `PATH`).
