@@ -38,6 +38,21 @@ export function todayLocal(now = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+/** Strefa „domowa” planera: serwer liczy w niej „dziś” (kontenery chodzą w UTC). */
+export const HOME_TIMEZONE = 'Europe/Warsaw'
+
+/**
+ * Dzisiejsza data w podanej strefie. Na serwerze zamiast `todayLocal()`: kontener chodzi w UTC,
+ * więc między północą a 1:00 (latem 2:00) czasu polskiego „dziś” serwera było jeszcze wczoraj.
+ */
+export function todayIn(timeZone = HOME_TIMEZONE, now = new Date()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone }).format(now)
+  } catch {
+    return todayLocal(now) // nieznana strefa
+  }
+}
+
 const weekday = new Intl.DateTimeFormat('pl-PL', { weekday: 'short', timeZone: 'UTC' })
 const dayMonth = new Intl.DateTimeFormat('pl-PL', {
   day: 'numeric',

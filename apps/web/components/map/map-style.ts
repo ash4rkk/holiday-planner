@@ -2,6 +2,7 @@
 
 import { useTheme } from 'next-themes'
 import { useEffect, useState } from 'react'
+import { documentIsDark, isDarkTheme } from '@/lib/themes'
 
 // Kafelki OpenFreeMap (OSM, bez klucza): stonowany jasny i ciemny styl pod motyw Vague.
 export const MAP_STYLES = {
@@ -13,7 +14,7 @@ export function useMapStyle(): string {
   const { resolvedTheme } = useTheme()
   const [style, setStyle] = useState<string>(MAP_STYLES.light)
   useEffect(
-    () => setStyle(resolvedTheme === 'dark' ? MAP_STYLES.dark : MAP_STYLES.light),
+    () => setStyle(isDarkTheme(resolvedTheme) ? MAP_STYLES.dark : MAP_STYLES.light),
     [resolvedTheme],
   )
   return style
@@ -100,7 +101,7 @@ export function themeMap(map: import('maplibre-gl').Map, { quiet = false } = {})
       for (const id of ['road_oneway', 'road_oneway_opposite'])
         if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', 'none')
     }
-    if (document.documentElement.dataset.theme !== 'dark') return
+    if (!documentIsDark()) return
     for (const [id, paint] of Object.entries(darkPaint())) {
       if (!map.getLayer(id)) continue
       for (const [key, value] of Object.entries(paint))

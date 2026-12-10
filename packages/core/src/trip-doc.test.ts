@@ -347,3 +347,14 @@ describe('przenoszenie i dopisywanie przy złych polach (BUGS.md #28)', () => {
     expect(() => appendCardText(doc, id, 'bilety: https://x.pt')).not.toThrow()
   })
 })
+
+describe('createCard ze stałym id', () => {
+  it('ta sama karta z dwóch urządzeń zostaje jedną kartą', () => {
+    const a = new Y.Doc()
+    const b = new Y.Doc()
+    createCard(a, { type: 'sight' }, new Date(), 'Bastion', 'inbox-1')
+    createCard(b, { type: 'sight' }, new Date(), 'Bastion', 'inbox-1')
+    Y.applyUpdate(a, Y.encodeStateAsUpdate(b))
+    expect(readCards(a).filter((c) => c.id === 'inbox-1')).toHaveLength(1)
+  })
+})

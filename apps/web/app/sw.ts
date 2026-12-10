@@ -60,10 +60,10 @@ const serwist = new Serwist({
         plugins: [new CacheableResponsePlugin({ statuses: [200] })],
       }),
     },
-    // Status sesji, eksport i AI zawsze z sieci — defaultCache trzymałby je 24 h mimo no-store.
+    // Status sesji, eksport, AI i skrzynka udostępnień zawsze z sieci — defaultCache trzymałby je 24 h mimo no-store.
     {
       matcher: ({ url, sameOrigin }) =>
-        sameOrigin && /^\/api\/(?:session|export|ai)(?:\/|$)/.test(url.pathname),
+        sameOrigin && /^\/api\/(?:session|export|ai|inbox)(?:\/|$)/.test(url.pathname),
       handler: new NetworkOnly(),
     },
     ...defaultCache,

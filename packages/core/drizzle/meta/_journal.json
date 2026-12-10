@@ -148,6 +148,20 @@
       "when": 1794768869178,
       "tag": "0020_shiny_marvel_boy",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1796929892169,
+      "tag": "0021_high_paper_doll",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796931537610,
+      "tag": "0022_shocking_zaran",
+      "breakpoints": true
     }
   ]
 }

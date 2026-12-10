@@ -4,6 +4,8 @@
 //   imports   — pliki do odczytania przez AI,
 //   questions — pytania do czatu zadane bez zasięgu.
 
+import type { CardType } from '@planer/core'
+
 export type PendingShare = {
   id: string
   title?: string
@@ -20,6 +22,10 @@ export type OutboxShare = {
   text?: string
   url?: string
   note?: string
+  /** Typ karty wybrany w arkuszu. */
+  type?: CardType
+  /** Miejsce rozwinięte na ekranie udostępniania (bez sieci go nie ma — rozwinie serwer). */
+  place?: { name: string; address?: string; lat?: number; lng?: number; mapsUrl?: string }
   createdAt: number
 }
 

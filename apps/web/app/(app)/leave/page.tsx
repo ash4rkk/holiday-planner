@@ -1,4 +1,4 @@
-import { todayLocal } from '@planer/core'
+import { todayIn } from '@planer/core'
 import { getLeaveRegions } from '@planer/core/settings'
 import { connection } from 'next/server'
 import { LeavePlanner } from '@/components/leave/leave-planner'
@@ -15,7 +15,7 @@ export const instant = false
 export default async function LeavePage({ searchParams }: PageProps<'/leave'>) {
   await connection()
   const params = await searchParams
-  const today = todayLocal()
+  const today = todayIn()
   const thisYear = Number(today.slice(0, 4))
   const y = Number(params.year)
   const year = Number.isInteger(y) && y >= 2000 && y <= 2100 ? y : thisYear

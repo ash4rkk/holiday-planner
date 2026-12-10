@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, dateRange, formatDateSpan, isIsoDate, isIsoTime } from './dates'
+import { addDays, dateRange, formatDateSpan, isIsoDate, isIsoTime, todayIn } from './dates'
 
 describe('dates', () => {
   it('liczy dni przez przełom miesiąca i zmianę czasu', () => {
@@ -38,5 +38,18 @@ describe('isIsoDate — dni spoza miesiąca (BUGS.md #1)', () => {
     expect(isIsoDate('2028-02-29')).toBe(true)
     expect(isIsoDate('2027-04-30')).toBe(true)
     expect(isIsoDate('2027-12-31')).toBe(true)
+  })
+})
+
+describe('todayIn', () => {
+  it('liczy dzień w podanej strefie, nie w strefie serwera', () => {
+    // 23:30 UTC 31 grudnia = 0:30 1 stycznia w Warszawie.
+    const now = new Date('2026-12-31T23:30:00Z')
+    expect(todayIn('Europe/Warsaw', now)).toBe('2027-01-01')
+    expect(todayIn('UTC', now)).toBe('2026-12-31')
+    expect(todayIn('America/New_York', now)).toBe('2026-12-31')
+  })
+  it('nieznana strefa nie wywraca liczenia', () => {
+    expect(todayIn('Nie/Ma', new Date('2026-06-01T12:00:00Z'))).toBe('2026-06-01')
   })
 })

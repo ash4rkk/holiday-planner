@@ -31,6 +31,7 @@ const BACKUP_CHECK_MS = 10 * 60_000
 const LEAVE_CHECK_MS = 2 * 60_000
 const LEAVE_LOOKAHEAD_MIN = 150
 const LEAVE_NOTICE_MIN = 10
+const LEAVE_EARLY_CHECK_MIN = 60
 const BRIEFING_CHECK_MS = 2 * 60_000
 const TIMETREE_EVERY_MS = 60 * 60_000
 // Po tym czasie od ustawionej godziny podsumowanie już nie idzie (np. worker stał w nocy).
@@ -69,13 +70,23 @@ async function leaveReminders() {
         // Odcinek z innego dnia (zapas przed nocnym lotem) nie pasuje do dzisiejszego zegara.
         if (!leg.route || !leg.arriveBy || leg.dayOffset) continue
         const arrive = toMinutes(leg.arriveBy)
-        if (arrive <= clock || arrive - clock > LEAVE_LOOKAHEAD_MIN) continue
+        if (arrive <= clock) continue
         const request = {
           ...leg.route,
           date,
           leaveAt: leg.leaveAt,
           arriveBy: leg.arriveBy,
           mode: leg.mode,
+        }
+        // Dalej niż okno: o świeży dojazd pytamy dopiero, gdy zapisany (bez zapytań do Google
+        // i OSRM) mówi, że wyjście jest blisko. Samo okno 150 min spóźniało push przy dojazdach
+        // dłuższych niż ok. 2 h — sprawdzenie zaczynało się już po czasie wyjścia.
+        if (arrive - clock > LEAVE_LOOKAHEAD_MIN) {
+          const { plan: known } = await planLeg(request, trip, { cacheOnly: true })
+          if (!known || known.estimate) continue
+          const start = arrive - known.minutes - trip.travelBufferMin
+          // Świeże pytanie najwcześniej godzinę przed wyjściem — jak przy krótkich dojazdach.
+          if (start - clock > LEAVE_EARLY_CHECK_MIN) continue
         }
         const { plan } = await planLeg(request, trip)
         // Trasa orientacyjna (rozkładu jeszcze nie ma) nie wyznacza godziny wyjścia.

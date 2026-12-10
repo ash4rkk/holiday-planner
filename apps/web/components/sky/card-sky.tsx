@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react'
 import { hexRgb, mixRgb, type SkyKind, type SkyPalette, SkyScene, SnowScene } from '@/lib/sky-scene'
+import { documentIsDark } from '@/lib/themes'
 
 // Tło karty w deszczu, burzy albo śniegu: canvas ze sceną z lib/sky-scene.ts. Jedna wspólna pętla
 // requestAnimationFrame dla wszystkich kart; rysowane są tylko karty widoczne na ekranie (ukryty
@@ -35,7 +36,7 @@ const WHITE: [number, number, number] = [255, 255, 255]
 function palette(kind: SkyKind): SkyPalette {
   const css = getComputedStyle(document.documentElement)
   const v = (name: string) => hexRgb(css.getPropertyValue(name))
-  const dark = document.documentElement.dataset.theme === 'dark'
+  const dark = documentIsDark()
   const blue = v('--blue')
   const sel = v('--sel')
   const muted = v('--muted')

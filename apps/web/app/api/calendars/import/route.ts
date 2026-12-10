@@ -1,4 +1,4 @@
-import { todayLocal } from '@planer/core'
+import { todayIn } from '@planer/core'
 import { replaceCalendarEvents } from '@planer/core/calendars-db'
 import { calendars, eq, getDb } from '@planer/core/db'
 import { ICS_MAX_BYTES, importWindow, parseIcs } from '@planer/core/ics'
@@ -19,7 +19,7 @@ export async function POST(request: Request) {
 
   let parsed: ReturnType<typeof parseIcs>
   try {
-    parsed = parseIcs(await file.text(), importWindow(todayLocal()))
+    parsed = parseIcs(await file.text(), importWindow(todayIn()))
   } catch {
     return Response.json({ error: 'to nie jest plik kalendarza (.ics)' }, { status: 415 })
   }

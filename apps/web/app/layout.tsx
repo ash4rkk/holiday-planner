@@ -1,9 +1,10 @@
 import type { Metadata, Viewport } from 'next'
-import { Atkinson_Hyperlegible } from 'next/font/google'
+import { Atkinson_Hyperlegible, Red_Hat_Display } from 'next/font/google'
 import { ThemeProvider } from 'next-themes'
 import type { ReactNode } from 'react'
 import { ServiceWorker } from '@/components/pwa/sw-register'
 import { ThemeColor } from '@/components/pwa/theme-color'
+import { THEME_IDS } from '@/lib/themes'
 import './globals.css'
 
 const atkinson = Atkinson_Hyperlegible({
@@ -11,6 +12,13 @@ const atkinson = Atkinson_Hyperlegible({
   style: ['normal', 'italic'],
   subsets: ['latin', 'latin-ext'],
   variable: '--font-atkinson',
+  display: 'swap',
+})
+
+// Nagłówki, pogrubienia i liczby (godziny, kwoty); tekst zostaje w Atkinson.
+const redHat = Red_Hat_Display({
+  subsets: ['latin', 'latin-ext'],
+  variable: '--font-red-hat',
   display: 'swap',
 })
 
@@ -31,10 +39,15 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="pl" className={atkinson.variable} suppressHydrationWarning>
+    <html lang="pl" className={`${atkinson.variable} ${redHat.variable}`} suppressHydrationWarning>
       <body>
         <ServiceWorker>
-          <ThemeProvider attribute="data-theme" defaultTheme="system" enableSystem>
+          <ThemeProvider
+            attribute="data-theme"
+            defaultTheme="system"
+            enableSystem
+            themes={THEME_IDS}
+          >
             <ThemeColor />
             {children}
           </ThemeProvider>

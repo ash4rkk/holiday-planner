@@ -1,5 +1,6 @@
 'use client'
 
+import { CARD_TYPES } from '@planer/core'
 import type { InboxItem } from '@planer/core/db'
 import { useEffect } from 'react'
 import type * as Y from 'yjs'
@@ -19,10 +20,24 @@ export function useInboxIdeas(tripId: string, doc: Y.Doc, ready: boolean) {
       if (busy || !navigator.onLine || document.visibilityState !== 'visible') return
       busy = true
       try {
-        const res = await fetch(`/api/inbox/claim?tripId=${tripId}`, { method: 'POST' })
+        const url = `/api/inbox/claim?tripId=${tripId}`
+        const res = await fetch(url)
         if (!res.ok) return
         const items = (await res.json()) as InboxItem[]
-        for (const item of items) createPlaceCard(doc, item)
+        if (!items.length) return
+        const cards = doc.getMap('cards')
+        for (const item of items) {
+          // Karta już jest (drugi telefon, wcześniejsze niepotwierdzone pobranie, także w koszu).
+          const id = `inbox-${item.id}`
+          const type = CARD_TYPES.find((t) => t === item.cardType)
+          if (!cards.has(id)) createPlaceCard(doc, item, { id, ...(type && { type }) })
+        }
+        // Karty są już w dokumencie (IndexedDB) — teraz można zdjąć miejsca ze skrzynki.
+        await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ ids: items.map((i) => i.id) }),
+        })
       } catch {
         // brak sieci — spróbujemy przy następnej okazji
       } finally {

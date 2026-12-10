@@ -15,6 +15,7 @@ import {
   formatDayHeader,
   formatShortDate,
   groupCardsByDay,
+  inPlan,
   legIsPast,
   moveCardToDay,
   moveToIdeas,
@@ -69,6 +70,7 @@ import { useTripNow } from '@/lib/use-trip-now'
 import { useWide } from '@/lib/use-wide'
 import { scrollKey } from '@/lib/view-position'
 import { useAttachments, useCards, useSettledCards, useTrip } from '@/lib/yjs/trip-doc'
+import { FilterButton } from './filter-button'
 import { VariantCarousel } from './variant-carousel'
 
 const HOLD_HINT_KEY = 'planer-hint-hold'
@@ -206,52 +208,27 @@ export function TripList() {
           title={<TripTitle />}
           back={TRIPS_BACK}
           morph={`trip-${trip.id}`}
+          end={<TripStatus />}
           menu={<TripMenu />}
           actions={
             <>
               <SearchButton onOpenCard={(id) => open(id)} />
+              <FilterButton
+                types={types}
+                statuses={statuses}
+                onToggleType={(t) => toggle(types, t, setTypes)}
+                onToggleStatus={(st) => toggle(statuses, st, setStatuses)}
+                onClear={() => {
+                  setTypes(new Set())
+                  setStatuses(new Set())
+                }}
+              />
               <ChatButton onOpenCard={(id) => open(id)} />
-              <TripStatus />
             </>
           }
         />
 
         <SessionBanner />
-
-        <div
-          className="island relative mt-1 flex items-center overflow-x-auto p-1 [&>:first-child]:ml-auto [&>:last-child]:mr-auto"
-          role="group"
-          aria-label="filtry"
-        >
-          {CARD_TYPES.map((t) => {
-            const Icon = TYPE_STYLE[t].icon
-            return (
-              <FilterChip
-                key={t}
-                label={CARD_TYPE_LABELS[t]}
-                on={types.has(t)}
-                onClick={() => toggle(types, t, setTypes)}
-              >
-                <Icon
-                  className={cx('size-5', !types.has(t) && TYPE_STYLE[t].text)}
-                  aria-hidden="true"
-                  strokeWidth={1.8}
-                />
-              </FilterChip>
-            )
-          })}
-          <span className="mx-1 h-6 w-px shrink-0 bg-line" />
-          {CARD_STATUSES.map((s) => (
-            <FilterChip
-              key={s}
-              label={CARD_STATUS_LABELS[s]}
-              on={statuses.has(s)}
-              onClick={() => toggle(statuses, s, setStatuses)}
-            >
-              <StatusMark status={s} />
-            </FilterChip>
-          ))}
-        </div>
 
         {filtering && (
           <p className="flex items-center gap-2 px-3 text-xs text-subtle">
@@ -368,7 +345,7 @@ export function TripList() {
                       {/* Pogoda | suma dnia: kreska tylko między tym, co jest. */}
                       <span className="flex shrink-0 items-center gap-2 empty:hidden [&>*+*]:border-sel [&>*+*]:border-l [&>*+*]:pl-2">
                         <DayWeather date={day.date} cards={cards} className="shrink-0" />
-                        <DayTotal cards={day.cards} mainCurrency={main} />
+                        <DayTotal cards={day.cards.filter(inPlan)} mainCurrency={main} />
                       </span>
                       <RainPlanB date={day.date} cards={day.cards} />
                     </div>
@@ -623,48 +600,6 @@ function DayCards({
       </div>
       <DayTravelSummary plans={plans} limited={limited} />
     </div>
-  )
-}
-
-/** Filtr jak pozycja menu dolnego: sama ikona, po włączeniu wysuwa się nazwa. */
-function FilterChip({
-  label,
-  on,
-  onClick,
-  children,
-}: {
-  label: string
-  on: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={on}
-      aria-label={label}
-      title={label}
-      onClick={(e) => {
-        onClick()
-        // Nazwa wysuwa się 200 ms; bez tego przy końcu paska zostałaby poza krawędzią.
-        const chip = e.currentTarget
-        setTimeout(() => chip.scrollIntoView({ inline: 'nearest', block: 'nearest' }), 220)
-      }}
-      className={cx(
-        'flex h-11 min-w-11 shrink-0 items-center justify-center rounded-inner transition-colors',
-        on ? 'bg-active px-3 text-accent' : 'text-muted hover:text-text',
-      )}
-    >
-      {children}
-      <span
-        className={cx(
-          'overflow-hidden text-sm font-bold whitespace-nowrap transition-[max-width,margin] duration-200',
-          on ? 'ml-2 max-w-32' : 'max-w-0',
-        )}
-      >
-        {label}
-      </span>
-    </button>
   )
 }
 

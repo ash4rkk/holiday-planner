@@ -7,6 +7,7 @@ import {
   daysBetween,
   formatAmount,
   hasCoords,
+  inPlan,
   type LatLng,
   type LegPlan,
   lateBy,
@@ -156,12 +157,12 @@ export function TodayDashboard({ userName }: { userName: string }) {
           title={<TripTitle />}
           back={TRIPS_BACK}
           morph={`trip-${trip.id}`}
+          end={<TripStatus />}
           menu={<TripMenu />}
           actions={
             <>
               <SearchButton onOpenCard={(id) => sheet.open(id)} />
               <ChatButton onOpenCard={(id) => sheet.open(id)} />
-              <TripStatus />
             </>
           }
         />
@@ -182,9 +183,9 @@ export function TodayDashboard({ userName }: { userName: string }) {
         spend={
           <>
             <p className="text-2xs text-subtle">{during ? 'wydatki dzisiaj' : 'wydatki wyjazdu'}</p>
-            {(during ? todays : live).some((c) => c.amounts?.length) ? (
+            {(during ? todays : live).some((c) => inPlan(c) && c.amounts?.length) ? (
               <TotalsText
-                cards={during ? todays : live}
+                cards={(during ? todays : live).filter(inPlan)}
                 mainCurrency={main}
                 className="text-sm font-bold"
               />

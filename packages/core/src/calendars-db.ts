@@ -1,5 +1,5 @@
 import type { EventOccurrence } from './calendar-events'
-import { todayLocal } from './dates'
+import { todayIn } from './dates'
 import { calendarEvents, calendars, eq, getDb } from './db'
 import { logEvent } from './events'
 import { importWindow } from './ics'
@@ -42,7 +42,7 @@ export async function syncTimetreeCalendar(calendar: {
     const labels = list.find((c) => c.id === calendar.externalId)?.labels ?? {}
     const { events, truncated } = timetreeOccurrences(
       raw,
-      importWindow(todayLocal()),
+      importWindow(todayIn()),
       'Europe/Warsaw',
       labels,
     )

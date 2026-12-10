@@ -2,8 +2,14 @@ import type * as Y from 'yjs'
 import { type Amount, formatAmount, type RateLookup, sumByCurrency, totals } from './amounts'
 import { readAttachments } from './attachments'
 import { bookingTodo } from './booking'
-import { arrivalLabel, CARD_STATUS_LABELS, CARD_TYPE_LABELS, type CardSnapshot } from './cards'
-import { formatDateSpan, formatDayHeader, formatShortDate, todayLocal } from './dates'
+import {
+  arrivalLabel,
+  CARD_STATUS_LABELS,
+  CARD_TYPE_LABELS,
+  type CardSnapshot,
+  inPlan,
+} from './cards'
+import { formatDateSpan, formatDayHeader, formatShortDate, todayIn } from './dates'
 import { openingLine } from './opening'
 import {
   type Block,
@@ -86,7 +92,7 @@ function bookingLine(card: CardSnapshot): string | undefined {
   const booking = card.booking
   if (!booking?.required) return undefined
   const host = booking.url && new URL(booking.url).host.replace(/^www\./, '')
-  const todo = bookingTodo(card, todayLocal())
+  const todo = bookingTodo(card, todayIn())
   // Samo „do rezerwacji” mówi już status karty — tu dokładamy tylko termin i adres kasy.
   return (
     [todo?.label.startsWith('bilety') && `● ${todo.label}`, host && `bilety: ${host}`]
@@ -120,7 +126,7 @@ export function totalsLine(
 
 export function exportMarkdown(m: ExportModel, rate: RateLookup, today: string): string {
   const main = m.trip.currencies[0] ?? 'PLN'
-  const total = totalsLine(m.cards, rate, today, main)
+  const total = totalsLine(m.cards.filter(inPlan), rate, today, main)
   const out = [
     `# ${m.trip.title}`,
     `*${formatDateSpan(m.trip.startDate, m.trip.endDate)}${total ? ` · wydatki: ${total}` : ''}*`,
@@ -184,7 +190,7 @@ export function exportHtml(
 ): string {
   const e = htmlEscape
   const main = m.trip.currencies[0] ?? 'PLN'
-  const total = totalsLine(m.cards, rate, today, main)
+  const total = totalsLine(m.cards.filter(inPlan), rate, today, main)
   const sections = m.sections
     .map((s) => {
       const dayTotal = totalsLine(

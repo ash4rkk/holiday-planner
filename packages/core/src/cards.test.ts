@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arrivalFromText, arrivalLabel, placeLine, spanMin } from './cards'
+import { arrivalFromText, arrivalLabel, inPlan, placeLine, spanMin } from './cards'
 
 const train = { type: 'transport' as const, date: '2026-12-26', time: '08:54' }
 
@@ -60,5 +60,18 @@ describe('arrivalFromText — daty z kropkami (BUGS.md #27)', () => {
     ['Termin 03.08-05.08, przylot: 22:10', '22:10'],
   ])('%s', (text, want) => {
     expect(arrivalFromText(text)).toBe(want)
+  })
+})
+
+describe('inPlan — co liczy się do wydatków wyjazdu', () => {
+  const base = { date: '2027-03-10', pinned: false }
+  it('karta z dniem i przypięta tak, reszta nie', () => {
+    expect(inPlan(base)).toBe(true)
+    expect(inPlan({ pinned: true })).toBe(true)
+    expect(inPlan({ pinned: false })).toBe(false) // pomysł
+    expect(inPlan({ ...base, variantOf: 'a' })).toBe(false)
+    expect(inPlan({ ...base, aiDraft: true })).toBe(false)
+    expect(inPlan({ ...base, skipped: true })).toBe(false)
+    expect(inPlan({ ...base, deletedAt: '2027-01-01T00:00:00Z' })).toBe(false)
   })
 })

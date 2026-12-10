@@ -158,3 +158,18 @@ describe('przypomnienie o bilecie', () => {
     expect(computeReminders([card({})], ...args)).toEqual([])
   })
 })
+
+describe('computeReminders — szkic z importu', () => {
+  it('nie przypomina o szkicu, dopóki go nikt nie zatwierdzi', () => {
+    const doc = new Y.Doc()
+    const id = createCard(doc, {
+      type: 'transport',
+      date: '2027-03-10',
+      time: '09:00',
+      aiDraft: true,
+    })
+    expect(computeReminders(readCards(doc), 'x', 'Europe/Warsaw')).toHaveLength(0)
+    updateCard(doc, id, { aiDraft: undefined })
+    expect(computeReminders(readCards(doc), 'x', 'Europe/Warsaw')).toHaveLength(1)
+  })
+})

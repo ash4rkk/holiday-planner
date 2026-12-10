@@ -13,8 +13,18 @@ import {
   transitUrl,
   updateCard,
 } from '@planer/core'
-import { ChevronDown, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import {
+  CarTaxiFront,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Footprints,
+  type LucideIcon,
+  Navigation,
+  RefreshCw,
+  TrainFront,
+} from 'lucide-react'
+import { type ReactNode, useState } from 'react'
 import type { PlanResponse } from '@/app/api/route/plan/route'
 import { cx } from '@/components/ui'
 import { withUndo } from '@/lib/undo'
@@ -22,6 +32,92 @@ import { useTrip } from '@/lib/yjs/trip-doc'
 import { formatDuration } from './type-style'
 
 const MODES: TravelMode[] = ['transit', 'walk', 'drive']
+const MODE_ICONS: Record<TravelMode, LucideIcon> = {
+  transit: TrainFront,
+  walk: Footprints,
+  drive: CarTaxiFront,
+}
+const modeLabel = (m: TravelMode) => (m === 'drive' ? 'autem / taxi' : TRAVEL_MODE_LABELS[m])
+
+/** Tryby dojazdu jako trzy ikony (wariant „kompaktowy”: w nagłówku rozwiniętego odcinka). */
+function ModeSwitch({ mode, onChange }: { mode: TravelMode; onChange: (m: TravelMode) => void }) {
+  return (
+    <span className="flex gap-0.5 rounded-small bg-raised p-0.5" role="group" aria-label="czym">
+      {MODES.map((m) => {
+        const Icon = MODE_ICONS[m]
+        return (
+          <button
+            key={m}
+            type="button"
+            onClick={() => onChange(m)}
+            aria-pressed={m === mode}
+            aria-label={modeLabel(m)}
+            title={modeLabel(m)}
+            className={cx(
+              'press hit flex h-7 w-9 items-center justify-center rounded-[4px]',
+              m === mode ? 'bg-active text-accent' : 'text-subtle hover:text-accent',
+            )}
+          >
+            <Icon className="size-4" aria-hidden="true" />
+          </button>
+        )
+      })}
+    </span>
+  )
+}
+
+/** „‹ odjazd ›” przy pierwszym kroku: wcześniejsze i późniejsze połączenie. */
+function ShiftControl({
+  busy,
+  onShift,
+  onReset,
+}: {
+  busy: boolean
+  onShift: (direction: 'earlier' | 'later') => void
+  /** Wybrano inne połączenie: „wróć do planu” pod przełącznikiem. */
+  onReset?: () => void
+}) {
+  const arrow = 'hit flex size-6 items-center justify-center text-subtle hover:text-accent'
+  return (
+    <span className="flex flex-col items-center gap-0.5">
+      <span
+        className={cx(
+          'flex items-center rounded-full border border-line text-muted',
+          busy && 'opacity-50',
+        )}
+      >
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onShift('earlier')}
+          aria-label="wcześniejsze połączenie"
+          className={arrow}
+        >
+          <ChevronLeft className="size-3.5" aria-hidden="true" />
+        </button>
+        odjazd
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onShift('later')}
+          aria-label="późniejsze połączenie"
+          className={arrow}
+        >
+          <ChevronRight className="size-3.5" aria-hidden="true" />
+        </button>
+      </span>
+      {onReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="hit min-h-6 text-subtle hover:text-accent"
+        >
+          wróć do planu
+        </button>
+      )}
+    </span>
+  )
+}
 
 /** Zapytanie o inne połączenie: od chwili wyjścia, nie od odjazdu (inaczej przeskakuje kursy). */
 export function shiftRequest(
@@ -90,7 +186,8 @@ export function timeline(steps: LegStep[], start?: string): TimelineRow[] {
 }
 
 /** Pionowa oś dojazdu (J1): godzina, znacznik i linia odcinka, opis kroku. */
-function StepTimeline({ rows }: { rows: TimelineRow[] }) {
+function StepTimeline({ rows, shift }: { rows: TimelineRow[]; shift?: ReactNode }) {
+  const firstRide = rows.findIndex((r) => r.kind === 'transit')
   return (
     <ol className="grid grid-cols-[2.75rem_0.875rem_1fr] gap-x-2 py-1">
       {rows.map((r, i) => {
@@ -127,7 +224,14 @@ function StepTimeline({ rows }: { rows: TimelineRow[] }) {
                 />
               )}
             </span>
-            <span className={cx('min-w-0', next && 'pb-2')}>
+            <span
+              className={cx(
+                'relative min-w-0',
+                next && 'pb-2',
+                // Miejsce na „‹ odjazd ›” przypięte z prawej: nie podnosi wiersza, tekst go omija.
+                i === firstRide && Boolean(shift) && 'pr-24',
+              )}
+            >
               <span className="flex items-center gap-1.5 text-text">
                 {r.line && (
                   <span className="rounded-small bg-blue px-1.5 text-2xs font-bold text-bg">
@@ -137,6 +241,7 @@ function StepTimeline({ rows }: { rows: TimelineRow[] }) {
                 <span className="truncate">{r.title}</span>
               </span>
               {r.detail && <span className="block text-subtle">{r.detail}</span>}
+              {i === firstRide && shift && <span className="absolute -top-1 right-0">{shift}</span>}
             </span>
           </li>
         )
@@ -226,6 +331,19 @@ export function LegRow({
   const label = LABELS[leg.kind]
   // Rozwinięcie zawsze, gdy jest trasa: tam też wybór, czym jechać (np. auto przy braku połączenia).
   const details = Boolean(leg.route && (plan !== undefined || early))
+  const expanded = open && details
+  const mapsLink = leg.route && (
+    <a
+      href={transitUrl(leg.route.from, leg.route.to)}
+      target="_blank"
+      rel="noreferrer"
+      aria-label="dojazd w Mapach Google"
+      title="dojazd w Mapach Google"
+      className="hit ml-auto flex size-7 items-center justify-center text-subtle hover:text-accent"
+    >
+      <Navigation className="size-3.5" aria-hidden="true" />
+    </a>
+  )
 
   return (
     <div className="px-2 text-xs">
@@ -295,109 +413,61 @@ export function LegRow({
             />
           </button>
         )}
-        {leg.route && (
-          <a
-            href={transitUrl(leg.route.from, leg.route.to)}
-            target="_blank"
-            rel="noreferrer"
-            className="hit ml-auto flex min-h-7 items-center text-subtle hover:text-accent"
-          >
-            dojazd ›
-          </a>
+        {expanded && leg.modeCardId ? (
+          <span className="ml-auto">
+            <ModeSwitch mode={mode} onChange={setMode} />
+          </span>
+        ) : (
+          !expanded && mapsLink
         )}
       </div>
-      {open && details && (
+      {expanded && (
         <div className="fade-in flex flex-col gap-0.5 pb-1 pl-1 text-subtle">
-          {leg.modeCardId && (
-            <span className="flex flex-wrap items-center gap-1.5" role="group" aria-label="czym">
-              <span className="text-subtle">czym</span>
-              {MODES.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => setMode(m)}
-                  aria-pressed={m === mode}
-                  className={cx(
-                    'press flex min-h-11 items-center rounded-full border px-3',
-                    m === mode
-                      ? 'border-accent bg-active font-bold text-accent'
-                      : 'border-line text-muted hover:text-accent',
-                  )}
-                >
-                  {m === 'drive' ? 'autem / taxi' : TRAVEL_MODE_LABELS[m]}
-                </button>
-              ))}
-            </span>
-          )}
           {leg.earlyMin !== undefined && (
             <span>na miejscu {formatDuration(leg.earlyMin)} przed godziną karty</span>
           )}
-        </div>
-      )}
-      {open && plan && (
-        <div className="fade-in flex flex-col gap-0.5 pb-1 pl-1 text-subtle">
-          {plan.fare && <span>{fareText(plan.fare)}</span>}
-          {plan.steps.length > 0 && (
-            <StepTimeline rows={timeline(plan.steps, leaveBy ?? plan.departAt)} />
+          {plan?.fare && <span>{fareText(plan.fare)}</span>}
+          {plan && plan.steps.length > 0 && (
+            <StepTimeline
+              rows={timeline(plan.steps, leaveBy ?? plan.departAt)}
+              shift={
+                plan.mode === 'transit' &&
+                !plan.estimate && (
+                  <ShiftControl
+                    busy={searching}
+                    onShift={(d) => void shift(d)}
+                    onReset={other ? () => setOther(null) : undefined}
+                  />
+                )
+              }
+            />
           )}
-          {plan.estimate && (
+          {plan?.estimate && (
             <span>
               godziny orientacyjne: Google nie ma jeszcze rozkładu na ten dzień, sprawdzimy bliżej
               wyjazdu
             </span>
           )}
-          {plan.mode === 'transit' && !plan.estimate && (
-            <span className="flex flex-wrap items-center gap-1.5">
-              <span className="text-subtle">odjazd</span>
-              <button
-                type="button"
-                disabled={searching}
-                onClick={() => void shift('earlier')}
-                aria-label="wcześniejsze połączenie"
-                className="press flex min-h-11 items-center rounded-full border border-line px-3 text-muted hover:text-accent disabled:opacity-50"
-              >
-                ‹ wcześniej
-              </button>
-              {plan.steps.find((s) => s.kind === 'transit')?.departs && (
-                <span className="flex min-h-11 items-center rounded-full border border-accent bg-active px-3 font-bold text-accent">
-                  {plan.steps.find((s) => s.kind === 'transit')?.departs}
-                </span>
-              )}
-              <button
-                type="button"
-                disabled={searching}
-                onClick={() => void shift('later')}
-                aria-label="późniejsze połączenie"
-                className="press flex min-h-11 items-center rounded-full border border-line px-3 text-muted hover:text-accent disabled:opacity-50"
-              >
-                później ›
-              </button>
-              {other && (
-                <button
-                  type="button"
-                  onClick={() => setOther(null)}
-                  className="min-h-11 px-1 text-subtle hover:text-accent"
-                >
-                  wróć do planu
-                </button>
-              )}
-            </span>
-          )}
-          <span className="flex items-center gap-2 text-subtle">
-            sprawdzono {checkedText(plan.checkedAt)}
-            {plan.mode === 'transit' && (
-              <span className="font-sans text-attrib not-italic">Google Maps</span>
+          <span className="flex flex-wrap items-center gap-x-2">
+            {plan && (
+              <>
+                sprawdzono {checkedText(plan.checkedAt)}
+                {plan.mode === 'transit' && (
+                  <span className="font-sans text-attrib not-italic">Google Maps</span>
+                )}
+                {onRefresh && (
+                  <button
+                    type="button"
+                    onClick={onRefresh}
+                    aria-label="sprawdź ponownie"
+                    className="hit flex size-7 items-center justify-center hover:text-accent"
+                  >
+                    <RefreshCw className="size-3" aria-hidden="true" />
+                  </button>
+                )}
+              </>
             )}
-            {onRefresh && (
-              <button
-                type="button"
-                onClick={onRefresh}
-                aria-label="sprawdź ponownie"
-                className="hit flex size-7 items-center justify-center hover:text-accent"
-              >
-                <RefreshCw className="size-3" aria-hidden="true" />
-              </button>
-            )}
+            <span className="ml-auto">{mapsLink}</span>
           </span>
         </div>
       )}

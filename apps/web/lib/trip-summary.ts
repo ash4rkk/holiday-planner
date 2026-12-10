@@ -2,6 +2,7 @@ import 'server-only'
 import {
   type Amount,
   dateRange,
+  inPlan,
   type LatLng,
   readCards,
   spendingByDay,
@@ -42,7 +43,7 @@ export async function tripSummary(trip: Trip, today: string): Promise<TripSummar
     today,
   ).catch(() => ({}) as Record<string, number>)
   const rate = (currency: string, date: string) => raw[`${currency.toUpperCase()}|${date}`]
-  const t = totals(live, rate, today, main)
+  const t = totals(live.filter(inPlan), rate, today, main)
   const tripDays = trip.startDate ? dateRange(trip.startDate, trip.endDate ?? trip.startDate) : []
   const perDay = spendingByDay(live, rate, today, tripDays)
   return {

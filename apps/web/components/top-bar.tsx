@@ -16,6 +16,7 @@ export function TopBar({
   back,
   actions,
   more,
+  end,
   morph,
   menu,
 }: {
@@ -25,6 +26,8 @@ export function TopBar({
   actions?: ReactNode
   /** Rzadsze akcje: na telefonie w „⋯”, na szerszym ekranie obok reszty. */
   more?: ReactNode
+  /** Zawsze ostatnie w pasku, za „⋯” i rzadszymi akcjami (zdjęcie = ustawienia). */
+  end?: ReactNode
   /** Nazwa wspólnego elementu: tytuł płynnie przechodzi z kafelka wyjazdu do nagłówka. */
   morph?: string
   /** Przycisk za nazwą w lewej wysepce, oddzielony kreską (menu wyjazdu). */
@@ -59,10 +62,11 @@ export function TopBar({
         </div>
         {menu}
       </div>
-      {(actions || more) && (
+      {(actions || more || end) && (
         <div className={cx(BAR_ISLAND, 'top-actions ml-auto flex shrink-0 items-center px-0.5')}>
           {actions}
           {more && <MoreMenu>{more}</MoreMenu>}
+          {end}
         </div>
       )}
     </header>

@@ -623,12 +623,12 @@ export function TripMap() {
             title={<TripTitle />}
             back={TRIPS_BACK}
             morph={`trip-${trip.id}`}
+            end={<TripStatus />}
             menu={<TripMenu />}
             actions={
               <>
                 <SearchButton onOpenCard={(id) => sheet.open(id)} />
                 <ChatButton onOpenCard={(id) => sheet.open(id)} />
-                <TripStatus />
               </>
             }
           />

@@ -216,6 +216,15 @@ const CARDS: Sample[] = [
     location: place('Palácio da Pena', 38.7876, -9.3906, 'Estrada da Pena, Sintra'),
     body: ['Pałac Pena', 'Bilet z wejściem o 9:30, potem park i Zamek Maurów. /+40 EUR'],
   },
+  // Rano ostatniego dnia, w godzinach śniegu z WEATHER — tu widać scenę śniegu z misiem.
+  {
+    type: 'food',
+    day: 4,
+    time: '10:00',
+    durationMin: 90,
+    location: place('A Brasileira', 38.7107, -9.1426, 'Rua Garrett 120, Lizbona'),
+    body: ['Kawa w A Brasileira', 'Bica i pastel de nata przed wymeldowaniem. /+9 EUR'],
+  },
   {
     type: 'transport',
     day: 4,

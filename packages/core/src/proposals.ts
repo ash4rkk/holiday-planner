@@ -10,7 +10,7 @@ import {
   type CardType,
   type EditableCardFields,
 } from './cards'
-import { isIsoDate, isIsoTime } from './dates'
+import { addDays, daysBetween, isIsoDate, isIsoTime } from './dates'
 import { type OpeningHours, parseOpening } from './opening'
 import {
   appendCardText,
@@ -202,6 +202,36 @@ export function proposalsSummary(cards: CardProposal[], changes: CardChange[]): 
   return lines.length ? `[pokazane propozycje — czekają na decyzję osoby]\n${lines.join('\n')}` : ''
 }
 
+const DECISION_TEXT: Record<ProposalDecision, string> = {
+  idea: 'dodana do pomysłów',
+  plan: 'dodana do planu',
+  applied: 'zastosowana',
+  skipped: 'pominięta',
+}
+
+/**
+ * Co osoby zrobiły z propozycjami odpowiedzi — dokładane do historii dla modelu. Zapisany opis
+ * propozycji mówi „czekają na decyzję” na zawsze, więc bez tego model nie wiedział, że coś już
+ * pominięto, i proponował to samo drugi raz. Numeracja kart jak w `proposalsSummary`.
+ */
+export function decisionsNote(
+  cards: CardProposal[],
+  changes: CardChange[],
+  decisions: Record<string, ProposalDecision>,
+): string {
+  const lines = [
+    ...cards.flatMap((c, i) => {
+      const d = decisions[`p${i}`]
+      return d ? [`${i + 1}. ${c.title}: ${DECISION_TEXT[d]}`] : []
+    }),
+    ...changes.flatMap((c, i) => {
+      const d = decisions[`c${i}`]
+      return d ? [`zmiana karty ${c.cardId}: ${DECISION_TEXT[d]}`] : []
+    }),
+  ]
+  return lines.length ? `[decyzje osób przy tych propozycjach]\n${lines.join('\n')}` : ''
+}
+
 // ---------- zmiany istniejących kart (też tylko po zatwierdzeniu) ----------
 
 export type CardChange = {
@@ -338,7 +368,16 @@ export function applyCardChange(
   cards: CardSnapshot[] = [],
 ): boolean {
   const patch: Partial<EditableCardFields> = {}
-  if (change.date) patch.date = change.date
+  if (change.date) {
+    patch.date = change.date
+    // Nocleg i przejazd przez noc przenosimy w całości: koniec przesuwa się o tyle samo dni,
+    // inaczej nocleg 26–28 przeniesiony na 29 kończyłby się przed początkiem.
+    const map = cardsOf(doc).get(change.cardId) as Y.Map<unknown> | undefined
+    const from = map?.get('date')
+    const end = map?.get('endDate')
+    if (isIsoDate(from) && isIsoDate(end) && !change.toIdeas)
+      patch.endDate = addDays(end, daysBetween(from, change.date))
+  }
   if (change.time) patch.time = change.time
   if (change.durationMin) patch.durationMin = change.durationMin
   if (change.status !== undefined) patch.status = change.status ?? undefined
@@ -373,6 +412,32 @@ export function applyCardChange(
     if (appended) ok = appendCardText(doc, change.cardId, appended) && ok
   })
   return ok
+}
+
+/**
+ * Czy karta ma już wszystko ze zmiany (zastosowana albo zmieniona ręcznie). `lines` to pełna treść
+ * karty (`cardLines`) — dopisek bywa na końcu długiej treści, poza uciętym `preview`. Zmiana bez
+ * żadnego sprawdzalnego pola nie jest „już w karcie”.
+ */
+export function changeApplied(change: CardChange, card: CardSnapshot, lines: string[]): boolean {
+  const text = lines.join('\n')
+  return (
+    (!change.date || card.date === change.date) &&
+    (!change.time || card.time === change.time) &&
+    (!change.durationMin || card.durationMin === change.durationMin) &&
+    (change.status === undefined || (card.status ?? null) === change.status) &&
+    (!change.location || card.location?.name === change.location.name) &&
+    (!change.appendText ||
+      change.appendText
+        .split('\n')
+        .filter((l) => l.trim())
+        .every((l) => text.includes(l.trim()))) &&
+    (!change.amount || Boolean(card.amounts?.length)) &&
+    (!change.opening || card.opening?.checkedAt === change.opening.checkedAt) &&
+    (!change.booking || card.booking?.checkedAt === change.booking.checkedAt) &&
+    (!change.toIdeas || !card.date) &&
+    (!change.skip || Boolean(card.skipped))
+  )
 }
 
 // ---------- duplikaty kart ----------

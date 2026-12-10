@@ -28,10 +28,13 @@ export function TripForm({
   action,
   trip,
   submitLabel,
+  dates,
 }: {
   action: Action
   trip?: Trip
   submitLabel: string
+  /** Daty nowego wyjazdu z góry (np. „+ wyjazd” przy urlopie na liście wyjazdów). */
+  dates?: { start?: string; end?: string }
 }) {
   const [state, formAction, pending] = useActionState(action, {})
   const v = state.values
@@ -55,7 +58,7 @@ export function TripForm({
           <input
             type="date"
             name="startDate"
-            defaultValue={v?.startDate ?? trip?.startDate ?? ''}
+            defaultValue={v?.startDate ?? trip?.startDate ?? dates?.start ?? ''}
             className={inputClass}
           />
         </Field>
@@ -63,7 +66,7 @@ export function TripForm({
           <input
             type="date"
             name="endDate"
-            defaultValue={v?.endDate ?? trip?.endDate ?? ''}
+            defaultValue={v?.endDate ?? trip?.endDate ?? dates?.end ?? ''}
             className={inputClass}
           />
         </Field>

@@ -101,15 +101,24 @@ export function contentOf(card: CardMap): Y.XmlFragment {
   return card.get('content') as Y.XmlFragment
 }
 
+/** Wszystkie linie treści karty (bez skrótu `preview`, uciętego do 160 znaków). */
+export function cardLines(doc: Y.Doc, id: string): string[] {
+  const card = cardMap(doc, id)
+  const content = card && contentOf(card)
+  return content instanceof Y.XmlFragment ? fragmentLines(content) : []
+}
+
 /** Nowa karta; zwraca jej id. Pozycję na tablicy dostaje w siatce, żeby etap 2 miał co pokazać. */
 export function createCard(
   doc: Y.Doc,
   init: { type: CardType } & Partial<EditableCardFields> & { x?: number; y?: number },
   now = new Date(),
   text?: string,
+  /** Stałe id zamiast losowego: ta sama karta z dwóch urządzeń to jeden klucz mapy, nie duplikat. */
+  fixedId?: string,
 ): string {
   const cards = cardsOf(doc)
-  const id = nanoid(12)
+  const id = fixedId ?? nanoid(12)
   const n = cards.size
   const fields: CardFields = {
     x: (n % 4) * (CARD_SIZE.w + 40),

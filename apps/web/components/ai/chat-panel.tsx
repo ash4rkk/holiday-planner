@@ -9,6 +9,8 @@ import {
   type CardChange,
   type CardProposal,
   type CardSnapshot,
+  cardLines,
+  changeApplied,
   createCard,
   formatAmount,
   formatShortDate,
@@ -20,7 +22,7 @@ import {
   todayLocal,
   undoable,
 } from '@planer/core'
-import { Check, RotateCcw, Send, Sparkles, Square, X } from 'lucide-react'
+import { Check, History, Plus, Send, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
 import { Fragment, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -52,7 +54,7 @@ type Msg = {
   createdAt: string
 }
 type Budget = { spent: number; limit: number }
-type Pending = { author: string; startedAt: number }
+type Pending = { author: string; startedAt: number; conversationId?: string }
 type ServerMsg = Omit<Msg, 'saved'>
 type Setter = (key: string, value: ProposalDecision | null) => void
 
@@ -73,6 +75,11 @@ const OFFLINE_MAX = 60
 
 /** Rozmowa wyjazdu w pamięci karty przeglądarki: ponowne otwarcie czatu pokazuje ją od razu. */
 const memory = new Map<string, Msg[]>()
+/**
+ * Wybrana rozmowa wyjazdu w tej karcie przeglądarki: id, `new` (pusta, powstanie przy pierwszym
+ * pytaniu) albo brak — wtedy serwer daje ostatnio używaną.
+ */
+const chosen = new Map<string, string>()
 
 function readOffline(tripId: string): Msg[] {
   try {
@@ -195,7 +202,9 @@ function Proposals({
     const planned = target === 'plan'
     // Zamiennik (plan B): wariant istniejącej karty — dzień i godzinę bierze z niej.
     const main =
-      planned && card.variantOf ? existing.find((c) => c.id === card.variantOf) : undefined
+      planned && card.variantOf
+        ? existing.find((c) => c.id === card.variantOf && !c.deletedAt)
+        : undefined
     const id = createCard(
       doc,
       {
@@ -384,22 +393,6 @@ function Proposals({
   )
 }
 
-/** Czy karta ma już wszystkie wartości ze zmiany (np. zmieniona ręcznie albo przed zapisem decyzji). */
-function changeApplied(change: CardChange, card: CardSnapshot): boolean {
-  return (
-    (!change.date || card.date === change.date) &&
-    (!change.time || card.time === change.time) &&
-    (!change.durationMin || card.durationMin === change.durationMin) &&
-    (change.status === undefined || (card.status ?? null) === change.status) &&
-    (!change.location || card.location?.name === change.location.name) &&
-    (!change.appendText || card.preview.includes(change.appendText.split('\n')[0] ?? '')) &&
-    (!change.amount || Boolean(card.amounts?.length)) &&
-    (!change.opening || card.opening?.checkedAt === change.opening.checkedAt) &&
-    (!change.toIdeas || !card.date) &&
-    (!change.skip || Boolean(card.skipped))
-  )
-}
-
 /** Wiersze „było → będzie” zmiany. */
 function changeRows(change: CardChange, card: CardSnapshot): [string, string, string][] {
   const status = (s: CardSnapshot['status'] | null | undefined) =>
@@ -434,6 +427,18 @@ function changeRows(change: CardChange, card: CardSnapshot): [string, string, st
     ])
   if (change.toIdeas)
     rows.push(['dzień', card.date ? formatShortDate(card.date) : 'bez dnia', 'do pomysłów'])
+  if (change.booking)
+    rows.push([
+      'bilety',
+      card.booking ? (card.booking.required ? 'potrzebne' : 'niepotrzebne') : '—',
+      [
+        change.booking.required ? 'potrzebne' : 'niepotrzebne',
+        change.booking.by && `do ${formatShortDate(change.booking.by)}`,
+        change.booking.url && new URL(change.booking.url).hostname,
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    ])
   if (change.skip) rows.push(['pominięta', '', 'tak'])
   if (change.appendText) rows.push(['dopisek', '', change.appendText])
   return rows
@@ -472,7 +477,7 @@ function ChangeProposals({
     const missed: number[] = []
     for (const [i, change] of picked) {
       const card = after.find((c) => c.id === change.cardId)
-      if (card && changeApplied(change, card)) done.push(i)
+      if (card && changeApplied(change, card, cardLines(doc, card.id))) done.push(i)
       else missed.push(i)
     }
     setFailed(missed)
@@ -497,7 +502,9 @@ function ChangeProposals({
       const change = changes[i]
       if (!change || decisions[`c${i}`]) return false
       const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
-      return Boolean(card) && !changeApplied(change, card as CardSnapshot)
+      return (
+        Boolean(card) && !changeApplied(change, card as CardSnapshot, cardLines(doc, change.cardId))
+      )
     })
   return (
     <div className="mt-2 flex flex-col gap-1">
@@ -505,7 +512,8 @@ function ChangeProposals({
         const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
         if (!card) return null
         const state =
-          decisions[`c${i}`] ?? (changeApplied(change, card) ? ('applied' as const) : undefined)
+          decisions[`c${i}`] ??
+          (changeApplied(change, card, cardLines(doc, card.id)) ? ('applied' as const) : undefined)
         return (
           <section
             key={i}
@@ -605,6 +613,14 @@ function ChatPanel({
     () => memory.get(trip.id) ?? readOffline(trip.id),
   )
   const [loaded, setLoaded] = useState(false)
+  const [conversationId, setConversationId] = useState<string | null>(null)
+  const [history, setHistory] = useState(false)
+  // Wybór rozmowy czytany w zapytaniach (odświeżanie co kilka sekund widzi zawsze bieżący).
+  const choice = useRef<string | undefined>(chosen.get(trip.id))
+  const choose = (value: string) => {
+    choice.current = value
+    chosen.set(trip.id, value)
+  }
   const [offline, setOffline] = useState(false)
   // Pytania zadane bez zasięgu: czekają w IndexedDB i lecą same, gdy sieć wróci.
   const [waiting, setWaiting] = useState<ChatQuestion[]>([])
@@ -633,7 +649,9 @@ function ChatPanel({
     })
 
   const refresh = async () => {
-    const r = await fetch(`/api/ai/chat?tripId=${trip.id}`).catch(() => null)
+    const asked = choice.current
+    const query = asked ? `&conversation=${asked}` : ''
+    const r = await fetch(`/api/ai/chat?tripId=${trip.id}${query}`).catch(() => null)
     if (!r?.ok) {
       setOffline(!navigator.onLine)
       if (navigator.onLine && !memory.get(trip.id)?.length)
@@ -641,11 +659,16 @@ function ChatPanel({
       return null
     }
     const b = (await r.json()) as {
+      conversationId: string | null
       messages: ServerMsg[]
       configured: boolean
       budget: Budget
       pending: Pending | null
     }
+    // W międzyczasie wybrano inną rozmowę: ta odpowiedź jest już nieaktualna.
+    if (choice.current !== asked) return null
+    if (b.conversationId) choose(b.conversationId)
+    setConversationId(b.conversationId)
     setOffline(false)
     setConfigured(b.configured)
     setBudget(b.budget)
@@ -736,7 +759,11 @@ function ChatPanel({
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ tripId: trip.id, message: question }),
+        body: JSON.stringify({
+          tripId: trip.id,
+          message: question,
+          conversationId: choice.current === 'new' ? null : (choice.current ?? null),
+        }),
         signal: abort.current.signal,
       })
       if (!res.ok || !res.body) {
@@ -761,7 +788,10 @@ function ChatPanel({
         for (const raw of events) {
           const event = raw.match(/^event: (.+)$/m)?.[1]
           const data = JSON.parse(raw.match(/^data: (.+)$/m)?.[1] ?? '{}')
-          if (event === 'text') {
+          if (event === 'conversation') {
+            choose(data.id)
+            setConversationId(data.id)
+          } else if (event === 'text') {
             setStatus(undefined)
             patch((m) => ({ ...m, text: m.text + data.delta }))
           } else if (event === 'status') setStatus(data.text)
@@ -867,16 +897,21 @@ function ChatPanel({
       body: JSON.stringify({ tripId: trip.id }),
     }).catch(() => {})
 
-  const reset = async () => {
-    const ok = await askConfirm({
-      title: 'nowa rozmowa?',
-      body: 'Dotychczasowa rozmowa przestanie być brana pod uwagę.',
-      confirm: 'zacznij od nowa',
-    })
-    if (!ok) return
-    const r = await fetch(`/api/ai/chat?tripId=${trip.id}`, { method: 'DELETE' }).catch(() => null)
-    if (r?.ok) setMessages(() => [])
-    else setError({ text: 'nie udało się zacząć nowej rozmowy' })
+  // „Nowa rozmowa”: nic nie ginie, poprzednia zostaje w historii. Rozmowa powstaje przy pierwszym pytaniu.
+  const startNew = () => {
+    choose('new')
+    setConversationId(null)
+    setHistory(false)
+    setError(undefined)
+    setMessages(() => [])
+  }
+
+  const openConversation = (id: string) => {
+    choose(id)
+    setHistory(false)
+    setError(undefined)
+    setMessages(() => [])
+    void refresh()
   }
 
   // Na telefonie Enter to nowa linia (wysyła przycisk), na komputerze wysyła.
@@ -893,7 +928,11 @@ function ChatPanel({
   const today = todayLocal()
   const suggestions = useMemo(() => chatSuggestions(trip, cards, today), [trip, cards, today])
   const exists = (id: string) => cards.some((c) => c.id === id && !c.deletedAt)
-  const otherAsking = pending && !busy ? pending : null
+  // Cudza odpowiedź w innej rozmowie nie blokuje czytania tej; pytanie i tak poczeka (409).
+  const otherAsking =
+    pending && !busy && (!pending.conversationId || pending.conversationId === conversationId)
+      ? pending
+      : null
 
   const panel = (
     <section
@@ -914,16 +953,29 @@ function ChatPanel({
       <header className="flex items-center gap-1 border-b border-line p-1">
         <Sparkles className="ml-2 size-4 text-accent" aria-hidden="true" />
         <h2 className="flex-1 truncate px-1 text-sm font-bold">czat · {trip.title}</h2>
-        {messages.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setHistory((v) => !v)}
+          aria-pressed={history}
+          aria-label="historia rozmów"
+          title="historia rozmów"
+          className={cx(
+            'press flex size-11 items-center justify-center hover:text-accent',
+            history ? 'text-accent' : 'text-muted',
+          )}
+        >
+          <History className="size-5" aria-hidden="true" />
+        </button>
+        {(messages.length > 0 || history) && (
           <button
             type="button"
-            onClick={reset}
-            disabled={busy || Boolean(pending)}
+            onClick={startNew}
+            disabled={busy}
             aria-label="nowa rozmowa"
             title="nowa rozmowa"
             className="press flex size-11 items-center justify-center text-muted hover:text-accent disabled:opacity-50"
           >
-            <RotateCcw className="size-5" aria-hidden="true" />
+            <Plus className="size-5" aria-hidden="true" />
           </button>
         )}
         <button
@@ -936,198 +988,217 @@ function ChatPanel({
         </button>
       </header>
 
-      <div
-        ref={list}
-        onScroll={(e) => {
-          const el = e.currentTarget
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
-        }}
-        className="flex flex-1 flex-col gap-3 overflow-y-auto p-3 text-sm leading-relaxed"
-      >
-        {offline && (
-          <p className="text-xs text-subtle">
-            ● offline · rozmowa do czytania; pytanie wyślę, gdy wróci zasięg
-          </p>
-        )}
-        {loaded && messages.length === 0 && !offline && (
-          <div className="flex flex-col gap-2">
-            <p className="text-xs text-subtle">
-              AI czyta cały plan wyjazdu i pliki, szuka w sieci i proponuje karty — do pomysłów albo
-              planu trafiają dopiero po Twoim wyborze.
-            </p>
-            <div className="flex flex-wrap gap-1">
-              {suggestions.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => void send(s)}
-                  disabled={blocked || busy}
-                  className="min-h-11 rounded-small border border-line px-3 text-left text-xs text-muted hover:text-accent disabled:opacity-50"
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {messages.map((m, i) => {
-          const prev = messages[i - 1]
-          const day = dayLabel(m.createdAt, today)
-          const newDay = !prev || dayLabel(prev.createdAt, today) !== day
-          return (
-            <Fragment key={m.id}>
-              {newDay && (
-                <p className="flex items-center gap-2 text-2xs text-subtle" aria-hidden="true">
-                  <span className="h-px flex-1 bg-line" />
-                  {day}
-                  <span className="h-px flex-1 bg-line" />
-                </p>
-              )}
-              {m.role === 'user' ? (
-                <div className="ml-8 self-end rounded-island bg-active px-3 py-2">
-                  {m.author && <p className="text-2xs text-subtle">{m.author}</p>}
-                  <p className="whitespace-pre-wrap">{m.text}</p>
-                </div>
-              ) : (
-                <div className="mr-4">
-                  {m.text ? (
-                    <AiMarkdown text={m.text} onCard={onOpenCard} exists={exists} />
-                  ) : (
-                    <p className="text-subtle">{status ?? 'myślę…'}</p>
-                  )}
-                  {m.proposals && m.proposals.length > 0 && (
-                    <Proposals
-                      cards={m.proposals}
-                      decisions={m.decisions ?? {}}
-                      decide={decide(m)}
-                    />
-                  )}
-                  {m.changes && m.changes.length > 0 && (
-                    <ChangeProposals
-                      changes={m.changes}
-                      decisions={m.decisions ?? {}}
-                      decide={decide(m)}
-                      onOpenCard={onOpenCard}
-                    />
-                  )}
-                  {m.sources.length > 0 && (
-                    <ul className="mt-2 flex flex-col gap-0.5 text-2xs">
-                      {m.sources.map((s) => (
-                        <li key={s.url} className="truncate">
-                          <a
-                            href={s.url}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                            className="text-accent"
-                          >
-                            ↗ {s.title || s.url}
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-            </Fragment>
-          )
-        })}
-        {/* Stan pracy w trakcie pisania odpowiedzi (np. „czytam bilet.pdf…”) — w tym samym miejscu. */}
-        {budgetLow && budget && (
-          <p className="text-xs text-amber">
-            ● limit AI prawie wyczerpany: zostało{' '}
-            {formatAmount({
-              value: Math.round((budget.limit - budget.spent) * 100) / 100,
-              currency: 'PLN',
-            })}{' '}
-            do końca miesiąca
-          </p>
-        )}
-        {waiting.map((q) => (
+      {history ? (
+        <ConversationHistory
+          tripId={trip.id}
+          current={conversationId}
+          running={pending?.conversationId}
+          onOpen={openConversation}
+          onNew={startNew}
+          onDeleted={(id) => {
+            if (id === conversationId) startNew()
+          }}
+        />
+      ) : (
+        <>
           <div
-            key={q.id}
-            className="ml-8 self-end rounded-island border border-dashed border-line px-3 py-2"
+            ref={list}
+            onScroll={(e) => {
+              const el = e.currentTarget
+              atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+            }}
+            className="flex flex-1 flex-col gap-3 overflow-y-auto p-3 text-sm leading-relaxed"
           >
-            <p className="whitespace-pre-wrap text-muted">{q.text}</p>
-            <p className="text-2xs text-subtle">● czeka na zasięg</p>
-          </div>
-        ))}
-        {busy && status && messages.at(-1)?.text && <p className="text-xs text-subtle">{status}</p>}
-        {otherAsking && (
-          <p className="text-xs text-subtle">{otherAsking.author} pyta · odpowiedź w drodze…</p>
-        )}
-        {error && (
-          <p className="flex items-center gap-2 text-xs text-red">
-            <span className="flex-1">● {error.text}</span>
-            {error.retry && (
-              <button
-                type="button"
-                onClick={() => void send(error.retry as string)}
-                disabled={busy}
-                className="min-h-11 px-2 font-bold text-accent"
+            {offline && (
+              <p className="text-xs text-subtle">
+                ● offline · rozmowa do czytania; pytanie wyślę, gdy wróci zasięg
+              </p>
+            )}
+            {loaded && messages.length === 0 && !offline && (
+              <div className="flex flex-col gap-2">
+                <p className="text-xs text-subtle">
+                  AI czyta cały plan wyjazdu i pliki, szuka w sieci i proponuje karty — do pomysłów
+                  albo planu trafiają dopiero po Twoim wyborze.
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {suggestions.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => void send(s)}
+                      disabled={blocked || busy}
+                      className="min-h-11 rounded-small border border-line px-3 text-left text-xs text-muted hover:text-accent disabled:opacity-50"
+                    >
+                      {s}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {messages.map((m, i) => {
+              const prev = messages[i - 1]
+              const day = dayLabel(m.createdAt, today)
+              const newDay = !prev || dayLabel(prev.createdAt, today) !== day
+              return (
+                <Fragment key={m.id}>
+                  {newDay && (
+                    <p className="flex items-center gap-2 text-2xs text-subtle" aria-hidden="true">
+                      <span className="h-px flex-1 bg-line" />
+                      {day}
+                      <span className="h-px flex-1 bg-line" />
+                    </p>
+                  )}
+                  {m.role === 'user' ? (
+                    <div className="ml-8 self-end rounded-island bg-active px-3 py-2">
+                      {m.author && <p className="text-2xs text-subtle">{m.author}</p>}
+                      <p className="whitespace-pre-wrap">{m.text}</p>
+                    </div>
+                  ) : (
+                    <div className="mr-4">
+                      {m.text ? (
+                        <AiMarkdown text={m.text} onCard={onOpenCard} exists={exists} />
+                      ) : (
+                        <p className="text-subtle">{status ?? 'myślę…'}</p>
+                      )}
+                      {m.proposals && m.proposals.length > 0 && (
+                        <Proposals
+                          cards={m.proposals}
+                          decisions={m.decisions ?? {}}
+                          decide={decide(m)}
+                        />
+                      )}
+                      {m.changes && m.changes.length > 0 && (
+                        <ChangeProposals
+                          changes={m.changes}
+                          decisions={m.decisions ?? {}}
+                          decide={decide(m)}
+                          onOpenCard={onOpenCard}
+                        />
+                      )}
+                      {m.sources.length > 0 && (
+                        <ul className="mt-2 flex flex-col gap-0.5 text-2xs">
+                          {m.sources.map((s) => (
+                            <li key={s.url} className="truncate">
+                              <a
+                                href={s.url}
+                                target="_blank"
+                                rel="noreferrer noopener"
+                                className="text-accent"
+                              >
+                                ↗ {s.title || s.url}
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                </Fragment>
+              )
+            })}
+            {/* Stan pracy w trakcie pisania odpowiedzi (np. „czytam bilet.pdf…”) — w tym samym miejscu. */}
+            {budgetLow && budget && (
+              <p className="text-xs text-amber">
+                ● limit AI prawie wyczerpany: zostało{' '}
+                {formatAmount({
+                  value: Math.round((budget.limit - budget.spent) * 100) / 100,
+                  currency: 'PLN',
+                })}{' '}
+                do końca miesiąca
+              </p>
+            )}
+            {waiting.map((q) => (
+              <div
+                key={q.id}
+                className="ml-8 self-end rounded-island border border-dashed border-line px-3 py-2"
               >
-                ponów
+                <p className="whitespace-pre-wrap text-muted">{q.text}</p>
+                <p className="text-2xs text-subtle">● czeka na zasięg</p>
+              </div>
+            ))}
+            {busy && status && messages.at(-1)?.text && (
+              <p className="text-xs text-subtle">{status}</p>
+            )}
+            {otherAsking && (
+              <p className="text-xs text-subtle">{otherAsking.author} pyta · odpowiedź w drodze…</p>
+            )}
+            {error && (
+              <p className="flex items-center gap-2 text-xs text-red">
+                <span className="flex-1">● {error.text}</span>
+                {error.retry && (
+                  <button
+                    type="button"
+                    onClick={() => void send(error.retry as string)}
+                    disabled={busy}
+                    className="min-h-11 px-2 font-bold text-accent"
+                  >
+                    ponów
+                  </button>
+                )}
+              </p>
+            )}
+            {!configured && (
+              <p className="text-xs text-muted">
+                ● AI nie jest skonfigurowane na serwerze (klucz API)
+              </p>
+            )}
+            <p className="sr-only" aria-live="polite">
+              {announce}
+            </p>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (busy) stop()
+              else void send(input)
+            }}
+            className="flex items-end gap-1 border-t border-line p-1"
+          >
+            <textarea
+              ref={field}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || coarse) return
+                e.preventDefault()
+                void send(input)
+              }}
+              rows={1}
+              maxLength={4000}
+              aria-label="pytanie do AI"
+              placeholder={
+                overBudget
+                  ? 'limit AI na ten miesiąc wyczerpany'
+                  : offline
+                    ? 'bez zasięgu — wyślę, gdy wróci'
+                    : 'zapytaj o plan…'
+              }
+              disabled={blocked}
+              className="max-h-32 min-h-11 flex-1 resize-none rounded-small border border-line bg-raised px-3 py-2.5 text-text placeholder:text-subtle focus:border-accent focus:outline-none"
+            />
+            {busy ? (
+              <button
+                type="submit"
+                aria-label="zatrzymaj odpowiedź"
+                title="zatrzymaj"
+                className="press flex size-11 shrink-0 items-center justify-center rounded-small border border-line text-text hover:text-red"
+              >
+                <Square className="size-4 fill-current" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="submit"
+                disabled={!input.trim() || blocked || Boolean(otherAsking)}
+                aria-label="wyślij"
+                className="press flex size-11 shrink-0 items-center justify-center rounded-small bg-accent text-on-accent disabled:opacity-50"
+              >
+                <Send className="size-4" aria-hidden="true" />
               </button>
             )}
-          </p>
-        )}
-        {!configured && (
-          <p className="text-xs text-muted">● AI nie jest skonfigurowane na serwerze (klucz API)</p>
-        )}
-        <p className="sr-only" aria-live="polite">
-          {announce}
-        </p>
-      </div>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (busy) stop()
-          else void send(input)
-        }}
-        className="flex items-end gap-1 border-t border-line p-1"
-      >
-        <textarea
-          ref={field}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || coarse) return
-            e.preventDefault()
-            void send(input)
-          }}
-          rows={1}
-          maxLength={4000}
-          aria-label="pytanie do AI"
-          placeholder={
-            overBudget
-              ? 'limit AI na ten miesiąc wyczerpany'
-              : offline
-                ? 'bez zasięgu — wyślę, gdy wróci'
-                : 'zapytaj o plan…'
-          }
-          disabled={blocked}
-          className="max-h-32 min-h-11 flex-1 resize-none rounded-small border border-line bg-raised px-3 py-2.5 text-text placeholder:text-subtle focus:border-accent focus:outline-none"
-        />
-        {busy ? (
-          <button
-            type="submit"
-            aria-label="zatrzymaj odpowiedź"
-            title="zatrzymaj"
-            className="press flex size-11 shrink-0 items-center justify-center rounded-small border border-line text-text hover:text-red"
-          >
-            <Square className="size-4 fill-current" aria-hidden="true" />
-          </button>
-        ) : (
-          <button
-            type="submit"
-            disabled={!input.trim() || blocked || Boolean(otherAsking)}
-            aria-label="wyślij"
-            className="press flex size-11 shrink-0 items-center justify-center rounded-small bg-accent text-on-accent disabled:opacity-50"
-          >
-            <Send className="size-4" aria-hidden="true" />
-          </button>
-        )}
-      </form>
+          </form>
+        </>
+      )}
       {/* Koszt widać dopiero, gdy zaczyna mieć znaczenie; całość jest w ustawieniach. */}
       {budget && budget.spent >= budget.limit / 2 && (
         <p className="px-3 pb-2 text-2xs text-subtle">
@@ -1166,6 +1237,125 @@ function ChatPanel({
         className="min-h-12 flex-1"
       />
       {panel}
+    </div>
+  )
+}
+
+type Conversation = {
+  id: string
+  title: string
+  createdAt: string
+  updatedAt: string
+  author: string | null
+  messages: number
+  open: number
+}
+
+/** Historia rozmów wyjazdu (wspólna dla obu osób): wybór otwiera rozmowę i można ją ciągnąć dalej. */
+function ConversationHistory({
+  tripId,
+  current,
+  running,
+  onOpen,
+  onNew,
+  onDeleted,
+}: {
+  tripId: string
+  current: string | null
+  running?: string
+  onOpen: (id: string) => void
+  onNew: () => void
+  onDeleted: (id: string) => void
+}) {
+  const [items, setItems] = useState<Conversation[]>()
+  const [error, setError] = useState<string>()
+
+  const load = async () => {
+    const r = await fetch(`/api/ai/conversations?tripId=${tripId}`).catch(() => null)
+    if (!r?.ok) {
+      setError(navigator.onLine ? 'nie udało się wczytać historii' : 'historia wymaga zasięgu')
+      return
+    }
+    setError(undefined)
+    setItems(((await r.json()) as { conversations: Conversation[] }).conversations)
+  }
+
+  useEffect(() => {
+    void load()
+  }, [tripId])
+
+  const remove = async (c: Conversation) => {
+    const ok = await askConfirm({
+      title: 'usunąć rozmowę?',
+      body: `„${c.title}” zniknie z historii razem z odpowiedziami. Karty dodane z niej zostają.`,
+      confirm: 'usuń rozmowę',
+      danger: true,
+    })
+    if (!ok) return
+    const r = await fetch(`/api/ai/conversations?tripId=${tripId}&id=${c.id}`, {
+      method: 'DELETE',
+    }).catch(() => null)
+    if (!r?.ok) {
+      const b = await r?.json().catch(() => ({}))
+      setError(b?.error ?? 'nie udało się usunąć rozmowy')
+      return
+    }
+    setItems((all) => all?.filter((x) => x.id !== c.id))
+    onDeleted(c.id)
+  }
+
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto p-1 text-sm">
+      <button
+        type="button"
+        onClick={onNew}
+        className="press flex min-h-11 items-center gap-2 rounded-inner px-3 font-bold text-accent hover:bg-raised"
+      >
+        <Plus className="size-4" aria-hidden="true" /> nowa rozmowa
+      </button>
+      {error && <p className="px-3 py-2 text-xs text-red">● {error}</p>}
+      {!items && !error && <p className="px-3 py-2 text-xs text-subtle">wczytuję…</p>}
+      {items?.length === 0 && (
+        <p className="px-3 py-2 text-xs text-subtle">jeszcze nie było żadnej rozmowy</p>
+      )}
+      <ul className="flex flex-col">
+        {items?.map((c) => (
+          <li key={c.id} className="flex items-center">
+            <button
+              type="button"
+              onClick={() => onOpen(c.id)}
+              aria-current={c.id === current || undefined}
+              className={cx(
+                'press flex min-h-14 min-w-0 flex-1 flex-col justify-center rounded-inner px-3 py-1.5 text-left hover:bg-raised',
+                c.id === current && 'bg-active',
+              )}
+            >
+              <span className={cx('truncate', c.id === current && 'text-accent')}>{c.title}</span>
+              <span className="truncate text-xs text-subtle">
+                {[
+                  formatShortDate(c.updatedAt.slice(0, 10)),
+                  c.author,
+                  `${c.messages} wiad.`,
+                  c.id === running && 'odpowiedź w drodze…',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                {c.open > 0 && <span className="text-amber"> · ● {c.open} do decyzji</span>}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void remove(c)}
+              disabled={c.id === running}
+              aria-label={`usuń rozmowę „${c.title}”`}
+              title="usuń rozmowę"
+              className="press flex size-11 shrink-0 items-center justify-center text-subtle hover:text-red disabled:opacity-40"
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </button>
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

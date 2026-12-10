@@ -1,6 +1,7 @@
 import * as Y from 'yjs'
 import { addDays } from './dates'
 import { eq, getDb, leaveAlerts, lt, or, routeCache, routesDaily, routesUsage, sql } from './db'
+import { demoTransit } from './demo-routes'
 import type { DayGap } from './gaps'
 import { dayLegs, shiftClock } from './gaps'
 import type { LatLng } from './maps'
@@ -363,7 +364,10 @@ export async function planLeg(
   let outcome: TransitOutcome | undefined
   if (needsTransit(input)) {
     const apiKey = process.env.GOOGLE_ROUTES_API_KEY
-    if (!apiKey) outcome = { kind: 'no-key' }
+    // Lokalnie bez klucza: udawany przejazd z trasy pieszej, żeby było co oglądać (demo-routes.ts).
+    if (!apiKey && process.env.NODE_ENV === 'development' && input.osrm)
+      outcome = { kind: 'ok', plan: demoTransit(input.osrm, leg) }
+    else if (!apiKey) outcome = { kind: 'no-key' }
     else if (!(await takeRouteRequest())) outcome = { kind: 'limited' }
     else outcome = await transit(apiKey, leg.from, leg.to, when(leg.date))
     // Kursy kilka godzin obok potrzebnej pory przy dalekiej dacie: porównanie z tym samym dniem

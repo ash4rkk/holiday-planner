@@ -1,6 +1,6 @@
 import { BOOKING_LEAD_DAYS, bookingTodo } from './booking'
 import type { CardSnapshot, CardType } from './cards'
-import { formatShortDate, todayLocal } from './dates'
+import { formatShortDate, todayIn } from './dates'
 
 // Przypomnienia z kart: data + godzina (czas lokalny miejsca wyjazdu) − wyprzedzenie.
 // Tylko po stronie serwera (Temporal w Node 26; przeglądarki go jeszcze nie mają wszędzie).
@@ -71,9 +71,11 @@ export function computeReminders(
   now?: Date,
 ): ReminderRow[] {
   const out: ReminderRow[] = []
-  const today = todayLocal(now)
+  // „Dziś” w strefie wyjazdu — termin biletu liczy się tam, gdzie się go kupuje.
+  const today = todayIn(timezone, now)
   for (const card of cards) {
-    if (card.deletedAt || card.skipped) continue
+    // Szkic z importu czeka na „zatwierdź” — do tego czasu bez powiadomień (może być odrzucony).
+    if (card.deletedAt || card.skipped || card.aiDraft || card.variantOf) continue
     // Bilet z terminem przypominamy niezależnie od tego, czy karta ma już dzień i godzinę.
     const booking = bookingReminder(card, tripTitle, timezone, today, now)
     if (booking) out.push(booking)

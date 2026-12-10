@@ -1,12 +1,20 @@
 import { formatDateSpan } from '@planer/core'
 import type { Trip } from '@planer/core/db'
 import Link from 'next/link'
-import { ViewTransition } from 'react'
+import { type ReactNode, ViewTransition } from 'react'
 import { Flag } from './flag'
 import { TripSettingsLink } from './trip-settings-link'
 
-/** Wiersz wyjazdu; `countdown` (dni do wyjazdu) jako duża liczba z lewej. */
-export function TripRow({ trip, countdown }: { trip: Trip; countdown?: number }) {
+/** Wiersz wyjazdu; `countdown` (dni do wyjazdu) jako duża liczba z lewej, `note` pod datami. */
+export function TripRow({
+  trip,
+  countdown,
+  note,
+}: {
+  trip: Trip
+  countdown?: number
+  note?: ReactNode
+}) {
   return (
     <div className="island relative flex items-stretch transition-colors hover:border-accent">
       <Link
@@ -34,6 +42,7 @@ export function TripRow({ trip, countdown }: { trip: Trip; countdown?: number })
             {formatDateSpan(trip.startDate, trip.endDate)}
             {trip.currencies.length > 0 && ` · ${trip.currencies.join(', ')}`}
           </p>
+          {note}
         </div>
       </Link>
       <TripSettingsLink tripId={trip.id} className="h-auto self-stretch border-l border-line" />

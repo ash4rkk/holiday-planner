@@ -79,6 +79,8 @@ export const inboxItems = pgTable(
     lng: doublePrecision('lng'),
     mapsUrl: text('maps_url'),
     note: text('note'),
+    // Typ karty wybrany przy udostępnianiu („jedzenie”); brak = atrakcja.
+    cardType: text('card_type'),
     // Klucz z kolejki offline klienta: ponowne wysłanie tego samego udostępnienia nie dubluje wpisu.
     clientKey: text('client_key').unique(),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
@@ -169,6 +171,24 @@ export const reminders = pgTable(
  * Czat AI wyjazdu: jedna rozmowa na wyjazd (obie osoby widzą tę samą). `content` to bloki dokładnie
  * tak, jak idą do API (bez bloków rozumowania z zakończonych tur), `text` — to, co widać w panelu.
  */
+/** Rozmowa z czatem AI w wyjeździe; historia rozmów jest wspólna dla obu osób. */
+export const aiConversations = pgTable(
+  'ai_conversations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    tripId: uuid('trip_id')
+      .notNull()
+      .references(() => trips.id, { onDelete: 'cascade' }),
+    // Pierwsze pytanie skrócone do jednej linii.
+    title: text('title').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    // Ostatnia wiadomość: lista od najświeższej, czat otwiera się na ostatnio używanej.
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('ai_conversations_trip_idx').on(t.tripId, t.updatedAt)],
+)
+
 export const aiMessages = pgTable(
   'ai_messages',
   {
@@ -176,6 +196,10 @@ export const aiMessages = pgTable(
     tripId: uuid('trip_id')
       .notNull()
       .references(() => trips.id, { onDelete: 'cascade' }),
+    // Pusta tylko w wierszach sprzed historii rozmów (migracja 0021 przypisała wszystkie).
+    conversationId: uuid('conversation_id').references(() => aiConversations.id, {
+      onDelete: 'cascade',
+    }),
     userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
     role: text('role').$type<'user' | 'assistant'>().notNull(),
     content: jsonb('content').$type<unknown[]>().notNull(),
@@ -188,11 +212,14 @@ export const aiMessages = pgTable(
     changes: jsonb('changes').$type<CardChange[]>().notNull().default([]),
     // Decyzje osób przy propozycjach i zmianach (`p0` = karta 0, `c1` = zmiana 1), wspólne dla obu.
     decisions: jsonb('decisions').$type<Record<string, ProposalDecision>>().notNull().default({}),
-    // „Nowa rozmowa” — starsze wiadomości zostają w bazie, ale nie idą już do modelu.
+    // Dawna „nowa rozmowa” (przed historią rozmów); już nieużywane, rozmowy są w `ai_conversations`.
     archived: boolean('archived').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('ai_messages_trip_idx').on(t.tripId, t.archived, t.createdAt)],
+  (t) => [
+    index('ai_messages_trip_idx').on(t.tripId, t.archived, t.createdAt),
+    index('ai_messages_conversation_idx').on(t.conversationId, t.createdAt),
+  ],
 )
 
 /** Koszt każdego wywołania AI (czat, import, nazwa miejsca) — do limitu miesięcznego. */

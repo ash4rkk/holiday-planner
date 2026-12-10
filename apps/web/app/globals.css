@@ -5,6 +5,8 @@
 :root,
 [data-theme="light"] {
   color-scheme: light;
+  /* Górny brzeg wysepki tylko w ciemnych motywach; w jasnych wysepkę odróżnia odcień. */
+  --edge: rgb(255 255 255 / 0);
   --bg: #f3f1ed; --panel: #fbfaf7; --raised: #ebe8e3; --attrib: #5e5e5e;
   --line: #dcd8d1; --sel: #cfcac2;
   /* Tekst w trzech stopniach: treść, opis, podpis. */
@@ -23,8 +25,8 @@
 
 [data-theme="dark"] {
   color-scheme: dark;
-  --bg: #1e1e22; --panel: #26262b; --raised: #2c2c32; --attrib: #ffffff;
-  --line: #36363f; --sel: #44444e;
+  --bg: #1e1e22; --panel: #28282d; --raised: #303036; --attrib: #ffffff;
+  --line: #393942; --sel: #474751;
   --text: #dedede; --muted: #b6b6c3; --subtle: #8f8fa8;
   --accent: #c48282; --accent-hover: #d49a9a; --on-accent: #1e1e22;
   --plum: #bb9dbd; --teal: #72b5ba; --orange: #e0a363; --blue: #6e94b2; --lavender: #aeaed1;
@@ -32,6 +34,106 @@
   --ev-red: #d39189; --ev-orange: #d3a57a; --ev-yellow: #c9b677; --ev-green: #9cbb93;
   --ev-teal: #8bbab4; --ev-blue: #93b0c9; --ev-purple: #b2a8d1; --ev-pink: #cf9fb7; --ev-gray: #a9a7b3;
   --float-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.55), 0 2px 8px -2px rgb(0 0 0 / 0.4);
+  /* Jasny górny brzeg wysepki: światło z góry odcina ją od ciemnego tła. */
+  --edge: rgb(255 255 255 / 0.07);
+}
+
+/* Pozostałe motywy (lista i podpisy w lib/themes.ts). Ten sam układ tokenów co Vague: akcent
+   z rodziny róży/koralu, żeby nie mylił się z typami kart (śliwka, morski, pomarańcz, niebieski)
+   ani ze stanami (czerwień, bursztyn, zieleń). Wydarzenia z kalendarzy jak w Vague. */
+
+/* Piasek: ciepły papier, akcent terakota. */
+[data-theme="piasek"] {
+  color-scheme: light;
+  --edge: rgb(255 255 255 / 0);
+  --bg: #efe7da; --panel: #faf5ec; --raised: #e6dccb; --attrib: #5e5e5e;
+  --line: #d9cdb9; --sel: #cbbda5;
+  --text: #2e2a24; --muted: #4d463c; --subtle: #6b6152;
+  --accent: #a4553c; --accent-hover: #8c4631; --on-accent: #faf5ec;
+  --float-shadow: 0 8px 24px -8px rgb(46 42 36 / 0.24), 0 2px 6px -2px rgb(46 42 36 / 0.12);
+  --plum: #84607f; --teal: #2f7470; --orange: #94651a; --blue: #41698a; --lavender: #646296;
+  --red: #b3362a; --amber: #7d6409; --green: #4c7236;
+  --ev-red: #a35d57; --ev-orange: #9c6a3c; --ev-yellow: #8a7735; --ev-green: #5d7f58;
+  --ev-teal: #457a76; --ev-blue: #4f7090; --ev-purple: #6f6593; --ev-pink: #94607b; --ev-gray: #76747e;
+}
+
+/* Mgła: chłodna szarość, akcent jagoda. */
+[data-theme="mgla"] {
+  color-scheme: light;
+  --edge: rgb(255 255 255 / 0);
+  --bg: #eceff3; --panel: #fafbfc; --raised: #e2e7ed; --attrib: #5e5e5e;
+  --line: #d4dbe3; --sel: #c4cdd8;
+  --text: #262a31; --muted: #444a55; --subtle: #616a78;
+  --accent: #9a4f6a; --accent-hover: #83425a; --on-accent: #fafbfc;
+  --float-shadow: 0 8px 24px -8px rgb(38 42 49 / 0.22), 0 2px 6px -2px rgb(38 42 49 / 0.12);
+  --plum: #7f5f8c; --teal: #2b7280; --orange: #995a1c; --blue: #3c6890; --lavender: #5f629b;
+  --red: #b5382d; --amber: #7f6408; --green: #487236;
+  --ev-red: #a35d57; --ev-orange: #9c6a3c; --ev-yellow: #8a7735; --ev-green: #5d7f58;
+  --ev-teal: #457a76; --ev-blue: #4f7090; --ev-purple: #6f6593; --ev-pink: #94607b; --ev-gray: #76747e;
+}
+
+/* Noc: granat, akcent róż. */
+[data-theme="noc"] {
+  color-scheme: dark;
+  --bg: #161a23; --panel: #212634; --raised: #293041; --attrib: #ffffff;
+  --line: #313949; --sel: #3e475b;
+  --text: #dfe4ee; --muted: #b3bccc; --subtle: #8a95ab;
+  --accent: #e59aaa; --accent-hover: #f0b3bf; --on-accent: #161a23;
+  --plum: #c4a4d8; --teal: #6cc3c0; --orange: #e6aa6c; --blue: #82a9db; --lavender: #aab3ea;
+  --red: #ff7b6b; --amber: #e8c35c; --green: #86c07a;
+  --ev-red: #d39189; --ev-orange: #d3a57a; --ev-yellow: #c9b677; --ev-green: #9cbb93;
+  --ev-teal: #8bbab4; --ev-blue: #93b0c9; --ev-purple: #b2a8d1; --ev-pink: #cf9fb7; --ev-gray: #a9a7b3;
+  --float-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.45);
+  /* Jasny górny brzeg wysepki: światło z góry odcina ją od ciemnego tła. */
+  --edge: rgb(255 255 255 / 0.08);
+}
+
+/* Las: ciemna zieleń, akcent łosoś. */
+[data-theme="las"] {
+  color-scheme: dark;
+  --bg: #181d1a; --panel: #222a25; --raised: #2a332d; --attrib: #ffffff;
+  --line: #343e38; --sel: #404c45;
+  --text: #e0e6e1; --muted: #b5c1b8; --subtle: #8b9a90;
+  --accent: #e8a598; --accent-hover: #f1bcb1; --on-accent: #181d1a;
+  --plum: #c9a2c9; --teal: #74bdb4; --orange: #ddb06a; --blue: #8fb0cf; --lavender: #b5b2de;
+  --red: #f2725f; --amber: #e2c25e; --green: #9ccf7c;
+  --ev-red: #d39189; --ev-orange: #d3a57a; --ev-yellow: #c9b677; --ev-green: #9cbb93;
+  --ev-teal: #8bbab4; --ev-blue: #93b0c9; --ev-purple: #b2a8d1; --ev-pink: #cf9fb7; --ev-gray: #a9a7b3;
+  --float-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.45);
+  /* Jasny górny brzeg wysepki: światło z góry odcina ją od ciemnego tła. */
+  --edge: rgb(255 255 255 / 0.07);
+}
+
+/* Espresso: ciepły brąz, akcent kremowy róż. */
+[data-theme="espresso"] {
+  color-scheme: dark;
+  --bg: #1e1916; --panel: #2a241f; --raised: #322a26; --attrib: #ffffff;
+  --line: #3c342e; --sel: #4b4139;
+  --text: #ece3da; --muted: #c8bbae; --subtle: #9f9181;
+  --accent: #e5a3a8; --accent-hover: #efbbbf; --on-accent: #1e1916;
+  --plum: #c8a0c2; --teal: #7fbcb5; --orange: #e0a86a; --blue: #8eacc8; --lavender: #b6b0d8;
+  --red: #f07563; --amber: #e3c15e; --green: #93c27a;
+  --ev-red: #d39189; --ev-orange: #d3a57a; --ev-yellow: #c9b677; --ev-green: #9cbb93;
+  --ev-teal: #8bbab4; --ev-blue: #93b0c9; --ev-purple: #b2a8d1; --ev-pink: #cf9fb7; --ev-gray: #a9a7b3;
+  --float-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.6), 0 2px 8px -2px rgb(0 0 0 / 0.45);
+  /* Jasny górny brzeg wysepki: światło z góry odcina ją od ciemnego tła. */
+  --edge: rgb(255 255 255 / 0.07);
+}
+
+/* Grafit: czerń pod ekrany OLED, wysepki ledwo jaśniejsze. */
+[data-theme="grafit"] {
+  color-scheme: dark;
+  --bg: #000000; --panel: #18181b; --raised: #212125; --attrib: #ffffff;
+  --line: #2c2c31; --sel: #3a3a41;
+  --text: #e6e6e6; --muted: #b9b9c4; --subtle: #8e8ea2;
+  --accent: #d08c8c; --accent-hover: #e0a6a6; --on-accent: #000000;
+  --plum: #bb9dbd; --teal: #72b5ba; --orange: #e0a363; --blue: #6e94b2; --lavender: #aeaed1;
+  --red: #ee6d5f; --amber: #ddbd57; --green: #7fa563;
+  --ev-red: #d39189; --ev-orange: #d3a57a; --ev-yellow: #c9b677; --ev-green: #9cbb93;
+  --ev-teal: #8bbab4; --ev-blue: #93b0c9; --ev-purple: #b2a8d1; --ev-pink: #cf9fb7; --ev-gray: #a9a7b3;
+  --float-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.8), 0 2px 8px -2px rgb(0 0 0 / 0.6);
+  /* Jasny górny brzeg wysepki: światło z góry odcina ją od ciemnego tła. */
+  --edge: rgb(255 255 255 / 0.09);
 }
 
 :root {
@@ -103,6 +205,8 @@
   --text-2xs: 11px;
   --text-2xs--line-height: 1.35;
   --font-sans: var(--font-atkinson), system-ui, sans-serif;
+  --font-display: var(--font-red-hat), var(--font-atkinson), system-ui, sans-serif;
+  --font-weight-bold: 800;
 }
 
 html,
@@ -117,6 +221,15 @@ body {
   font-family: var(--font-sans);
   font-size: 14px;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Tekst w Atkinson (czytelność), a nagłówki, pogrubienia i liczby w Red Hat Display.
+   :where — zerowa waga selektora, więc klasa Tailwind na elemencie zawsze wygrywa. */
+:where(h1, h2, h3, b, strong, .font-bold, .tabular-nums) {
+  font-family: var(--font-display);
+}
+:where(h1, h2, h3, b, strong) {
+  font-weight: 800;
 }
 
 /* Tło „mgła”: Pulpit, Lista i przestrzeń między wysepkami. Osobna nieruchoma warstwa zamiast
@@ -163,6 +276,7 @@ body {
 
   .island {
     background-color: var(--panel);
+    box-shadow: inset 0 1px 0 var(--edge);
     /* Bez widocznej ramki: wysepkę odróżnia odcień. Obramowanie zostaje przezroczyste, żeby
        `hover:border-accent` i wyróżnienia (np. pakowanie tuż przed wyjazdem) dalej działały. */
     border: 1px solid transparent;
@@ -206,6 +320,8 @@ body {
   .top-actions .island:not(.more-panel) {
     background-color: transparent;
     border-color: transparent;
+    /* Jasny brzeg ma tylko sam pasek, nie przyciski w nim. */
+    box-shadow: none;
   }
 }
 
@@ -224,6 +340,7 @@ body {
     animation: fade-in 150ms ease-out both !important;
   }
   .greet-in { animation: fade-in 400ms ease-out both !important; }
+  .greet-slot { transition: none; }
   .greet-out { animation: fade-out 400ms ease-out both !important; }
   ::view-transition-old(*) {
     animation: fade-out 150ms ease-out both !important;
@@ -311,6 +428,13 @@ body {
 .sheet-in { animation: sheet-in var(--spring-smooth-ms) var(--spring-smooth) both; }
 .fade-in { animation: fade-in 200ms ease-out both; }
 /* Powitanie na „dziś”: słowo wyłania się z rozmycia i odpływa w górę (`greeting-word.tsx`). */
+/* Miejsce na słowo: szerokość dochodzi sprężyną do nowego słowa, imię za nim dojeżdża płynnie. */
+.greet-slot {
+  position: relative;
+  display: inline-block;
+  white-space: nowrap;
+  transition: width var(--spring-snappy-ms) var(--spring-snappy);
+}
 .greet-in { display: inline-block; animation: greet-in 900ms cubic-bezier(0.22, 1, 0.36, 1) both; }
 .greet-out { display: inline-block; animation: greet-out 600ms cubic-bezier(0.55, 0, 0.75, 0.2) both; }
 @keyframes greet-in {
@@ -613,4 +737,12 @@ body {
   .profile-zoom {
     animation: none;
   }
+}
+
+/* Ekran udostępniania: pasek odliczania do zamknięcia okna (2 s, jak `CLOSE_AFTER_MS`). Przy
+   „ogranicz ruch” pasek stoi pełny, a okno i tak zamyka się po czasie. */
+.share-countdown { transform-origin: left; animation: share-countdown 2s linear both; }
+@keyframes share-countdown { from { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .share-countdown { animation: none; }
 }

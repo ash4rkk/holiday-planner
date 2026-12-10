@@ -2,6 +2,7 @@ import { formatDateSpan } from '@planer/core'
 import { connection } from 'next/server'
 import { type ReactNode, Suspense, ViewTransition } from 'react'
 import { DialogHost } from '@/components/confirm-dialog'
+import { DustBackground } from '@/components/dust-background'
 import { BottomNav } from '@/components/nav/bottom-nav'
 import { OutboxFlusher } from '@/components/share/outbox-flusher'
 import { ScreenSkeleton } from '@/components/skeleton'
@@ -31,6 +32,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   return (
     <>
       <div className="app px-px pt-1 pb-[100px]">
+        {/* Pył w świetle: nad tłem `.app::before`, pod treścią. */}
+        <DustBackground />
         {/* Widoki wyjazdu przesuwają się w stronę ruchu (typy z dolnego menu i gestu), reszta przenika. */}
         <ViewTransition
           default={{ 'nav-forward': 'slide-forward', 'nav-back': 'slide-back', default: 'auto' }}

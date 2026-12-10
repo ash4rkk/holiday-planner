@@ -1,5 +1,5 @@
 import 'server-only'
-import { todayLocal } from '@planer/core'
+import { todayIn } from '@planer/core'
 import { desc, eq, getDb, sql, type Trip, trips } from '@planer/core/db'
 import { cache } from 'react'
 
@@ -14,7 +14,7 @@ export const getTrip = cache(async (id: string): Promise<Trip | undefined> => {
 export type TripLists = { current: Trip[]; upcoming: Trip[]; past: Trip[]; archived: Trip[] }
 
 /** Wyjazdy pogrupowane względem dzisiejszej daty (bez dat = nadchodzące). */
-export const listTrips = cache(async (today = todayLocal()): Promise<TripLists> => {
+export const listTrips = cache(async (today = todayIn()): Promise<TripLists> => {
   const all = await getDb()
     .select()
     .from(trips)

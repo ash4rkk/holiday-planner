@@ -12,51 +12,41 @@ import {
   useTrip,
 } from '@/lib/yjs/trip-doc'
 
-// `short` stoi przy kropce, gdy nie jest „na żywo” — podpowiedź (title) na telefonie nie działa.
-const STATUS: Record<SyncStatus, { label: string; short?: string; dot: string }> = {
+// Stan sync jako kropka w rogu zdjęcia; pełny opis w `aria-label` i `title`.
+const STATUS: Record<SyncStatus, { label: string; dot: string }> = {
   live: { label: 'na żywo', dot: 'bg-green' },
-  connecting: {
-    label: 'łączenie…',
-    short: 'łączę…',
-    dot: 'bg-subtle animate-pulse motion-reduce:animate-none',
-  },
-  offline: { label: 'offline · zmiany zapisane na telefonie', short: 'offline', dot: 'bg-amber' },
-  login: { label: 'sesja wygasła', short: 'zaloguj', dot: 'bg-red' },
+  connecting: { label: 'łączenie…', dot: 'bg-subtle animate-pulse motion-reduce:animate-none' },
+  offline: { label: 'offline · zmiany zapisane na telefonie', dot: 'bg-amber' },
+  login: { label: 'sesja wygasła', dot: 'bg-red' },
 }
 
-/** Wysepka w nagłówku wyjazdu i przycisk ustawień aplikacji: Twoje zdjęcie, kto jeszcze jest, stan sync. */
+/** Przycisk ustawień aplikacji w nagłówku wyjazdu: Twoje zdjęcie z kropką stanu sync w rogu. */
 export function TripStatus() {
   const status = useSyncStatus()
   const { user } = useTrip()
-  // Twoje drugie urządzenie to też Ty, więc zdjęcie się nie dubluje.
+  // Kto jeszcze jest w wyjeździe — tylko dla czytnika ekranu; zdjęcie w pasku jest jedno.
   const others = usePresence<{ user: PresenceUser }>().filter((o) => o.user.name !== user.name)
-  const { label, short, dot } = STATUS[status]
+  const { label, dot } = STATUS[status]
   const from = usePathname()
+  const with_ = others.length ? ` · jest też ${others.map((o) => o.user.name).join(', ')}` : ''
 
   return (
     <Link
       href={`/settings?from=${encodeURIComponent(from)}`}
-      aria-label={`ustawienia aplikacji · ${label}`}
+      aria-label={`ustawienia aplikacji · ${label}${with_}`}
       title={label}
-      className="island flex h-11 shrink-0 items-center gap-1 px-2 hover:border-accent"
+      className="press flex size-11 shrink-0 items-center justify-center"
     >
-      <ProfilePhoto name={user.name} className="size-7 overflow-hidden rounded-full text-xs" />
-      {others.map(({ clientId, user }) => (
+      <span className="relative size-8">
+        <ProfilePhoto name={user.name} className="size-8 overflow-hidden rounded-full text-xs" />
         <span
-          key={clientId}
-          title={user.name}
-          className="size-7 overflow-hidden rounded-full border-2 text-xs"
-          style={{ borderColor: user.color, color: user.color }}
-        >
-          <ProfilePhoto name={user.name} className="size-full" />
-        </span>
-      ))}
-      <span className={cx('size-2.5 shrink-0 rounded-full', dot)} aria-hidden="true" />
-      {short && (
-        <span className="pr-1 text-xs text-subtle" aria-hidden="true">
-          {short}
-        </span>
-      )}
+          className={cx(
+            'absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-panel',
+            dot,
+          )}
+          aria-hidden="true"
+        />
+      </span>
     </Link>
   )
 }

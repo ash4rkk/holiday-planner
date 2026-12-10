@@ -1,5 +1,5 @@
 import 'server-only'
-import { exportModel, type RateLookup, todayLocal } from '@planer/core'
+import { exportModel, type RateLookup, todayIn } from '@planer/core'
 import type { Trip } from '@planer/core/db'
 import { getRates } from '@planer/core/fx'
 import { loadTripDoc } from '@/lib/ai/trip-data'
@@ -20,7 +20,7 @@ export async function buildExport(trip: Trip, opts: { files?: boolean } = {}) {
   ]
   const rates = await getRates(pairs, today).catch(() => ({}) as Record<string, number>)
   const rate: RateLookup = (currency, date) => rates[`${currency}|${date}`]
-  return { model, rate, today: today ?? todayLocal() }
+  return { model, rate, today: today ?? todayIn() }
 }
 
 export function fileSlug(title: string): string {

@@ -6,6 +6,8 @@ import {
   applyCardChange,
   type CardChange,
   type CardProposal,
+  changeApplied,
+  decisionsNote,
   duplicateOf,
   matchingCard,
   mergeCards,
@@ -15,7 +17,7 @@ import {
   proposalsSummary,
   proposalText,
 } from './proposals'
-import { createCard, readCards, undoable } from './trip-doc'
+import { cardLines, createCard, readCards, undoable } from './trip-doc'
 
 describe('normalizeProposals', () => {
   it('przepuszcza poprawne pola', () => {
@@ -449,5 +451,78 @@ describe('scalanie z „cofnij”', () => {
     expect(cards.find((c) => c.id === drop)?.deletedAt).toBeUndefined()
     expect(readAttachments(doc)[0]?.cardId).toBe(drop)
     expect(cards.find((c) => c.id === keep)?.preview).not.toContain('Opis z drugiej karty.')
+  })
+})
+
+describe('poprawki po przeglądzie AI', () => {
+  const card = (doc: Y.Doc, id: string) => readCards(doc).find((c) => c.id === id) as CardSnapshot
+
+  it('przeniesienie noclegu zachowuje jego długość', () => {
+    const doc = new Y.Doc()
+    const id = createCard(
+      doc,
+      { type: 'stay', date: '2026-12-26', endDate: '2026-12-28' },
+      new Date(),
+      'Hotel',
+    )
+    expect(applyCardChange(doc, { cardId: id, date: '2026-12-29' }, readCards(doc))).toBe(true)
+    expect(card(doc, id)).toMatchObject({ date: '2026-12-29', endDate: '2026-12-31' })
+  })
+
+  it('sama rezerwacja przy karcie „do rezerwacji” nie jest od razu „zastosowana”', () => {
+    const doc = new Y.Doc()
+    const id = createCard(
+      doc,
+      { type: 'sight', date: '2026-12-26', status: 'missing' },
+      new Date(),
+      'Muzeum',
+    )
+    const [change] = normalizePlaceChecks(
+      {
+        cards: [
+          {
+            card_id: id,
+            week: ['', '', '', '', '', '', ''],
+            exceptions: [],
+            note: '',
+            source: 'https://muzeum.example',
+            needs_booking: true,
+            tickets_url: 'https://muzeum.example/bilety',
+            booking_by: '',
+            booking_note: '',
+          },
+        ],
+      },
+      readCards(doc),
+    )
+    expect(change?.booking).toBeDefined()
+    expect(changeApplied(change as CardChange, card(doc, id), cardLines(doc, id))).toBe(false)
+    applyCardChange(doc, change as CardChange, readCards(doc))
+    expect(changeApplied(change as CardChange, card(doc, id), cardLines(doc, id))).toBe(true)
+  })
+
+  it('dopisek na końcu długiej karty liczy się jako zapisany', () => {
+    const doc = new Y.Doc()
+    const long = `Tytuł\n${'Bardzo długi opis miejsca. '.repeat(12)}`
+    const id = createCard(doc, { type: 'sight' }, new Date(), long)
+    const change: CardChange = { cardId: id, appendText: 'bilety: https://kasa.example' }
+    applyCardChange(doc, change, readCards(doc))
+    expect(card(doc, id).preview).not.toContain('kasa.example')
+    expect(changeApplied(change, card(doc, id), cardLines(doc, id))).toBe(true)
+  })
+
+  it('decyzje osób trafiają do historii z numeracją propozycji', () => {
+    const note = decisionsNote(
+      [
+        { type: 'sight', title: 'Bastion' },
+        { type: 'food', title: 'Langosz' },
+      ],
+      [{ cardId: 'abc', time: '10:00' }],
+      { p1: 'skipped', c0: 'applied' },
+    )
+    expect(note).toBe(
+      '[decyzje osób przy tych propozycjach]\n2. Langosz: pominięta\nzmiana karty abc: zastosowana',
+    )
+    expect(decisionsNote([{ type: 'sight', title: 'Bastion' }], [], {})).toBe('')
   })
 })

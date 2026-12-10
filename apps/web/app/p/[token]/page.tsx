@@ -5,6 +5,7 @@ import {
   cardMeta,
   formatDateSpan,
   hasCoords,
+  inPlan,
   totalsLine,
 } from '@planer/core'
 import type { Metadata } from 'next'
@@ -35,7 +36,7 @@ export default async function PublicTripPage({ params }: PageProps<'/p/[token]'>
   if (!trip) notFound()
   const { model, rate, today } = await buildExport(trip, { files: false })
   const main = trip.currencies[0] ?? 'PLN'
-  const total = totalsLine(model.cards, rate, today, main)
+  const total = totalsLine(model.cards.filter(inPlan), rate, today, main)
   const pins: PublicPin[] = model.cards.filter(hasCoords).map((c) => ({
     lat: c.location.lat,
     lng: c.location.lng,

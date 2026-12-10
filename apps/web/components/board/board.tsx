@@ -1706,12 +1706,21 @@ function BoardCanvas() {
             title={<TripTitle />}
             back={TRIPS_BACK}
             morph={`trip-${trip.id}`}
+            end={<TripStatus />}
             menu={<TripMenu />}
             actions={
               <>
                 <SearchButton onOpenCard={(id) => sheet.open(id)} />
                 <ChatButton onOpenCard={(id) => sheet.open(id)} />
-                <TripStatus />
+                <button
+                  type="button"
+                  onClick={arrange}
+                  aria-label="ułóż karty wg dni"
+                  title="ułóż wg dni"
+                  className="press flex size-11 shrink-0 items-center justify-center text-muted hover:text-accent"
+                >
+                  <Columns3 className="size-5" aria-hidden="true" />
+                </button>
                 {undo && (
                   <button
                     type="button"
@@ -1719,24 +1728,11 @@ function BoardCanvas() {
                       restorePositions(doc, undo)
                       setUndo(null)
                     }}
-                    className="island flex h-11 shrink-0 items-center gap-1 px-3 text-sm text-accent"
+                    className="press flex h-11 shrink-0 items-center gap-1 px-3 text-sm text-accent"
                   >
                     <Undo2 className="size-4" aria-hidden="true" /> cofnij
                   </button>
                 )}
-              </>
-            }
-            more={
-              <>
-                <button
-                  type="button"
-                  onClick={arrange}
-                  aria-label="ułóż karty wg dni"
-                  title="ułóż wg dni"
-                  className="press island flex size-11 shrink-0 items-center justify-center text-muted hover:text-accent"
-                >
-                  <Columns3 className="size-5" aria-hidden="true" />
-                </button>
               </>
             }
           />

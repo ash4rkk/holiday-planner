@@ -142,6 +142,17 @@ export function isBandStay(
   return c.type === 'stay' && Boolean(c.date) && !c.variantOf && !c.deletedAt
 }
 
+/**
+ * Karta w planie wyjazdu — to, co liczy się do wydatków całego wyjazdu: z dniem albo przypięta
+ * (ubezpieczenie, bilety na cały wyjazd), bez kosza, pominiętych, wariantów (alternatywa karty
+ * głównej, nie dodatkowy koszt), pomysłów i niezatwierdzonych szkiców z importu.
+ */
+export function inPlan(
+  c: Pick<CardSnapshot, 'date' | 'pinned' | 'deletedAt' | 'skipped' | 'variantOf' | 'aiDraft'>,
+): boolean {
+  return Boolean(c.date || c.pinned) && !c.deletedAt && !c.skipped && !c.variantOf && !c.aiDraft
+}
+
 /** Pomysł: karta bez dnia, która czeka w drawerze. Przypięte, ramki i szkice AI zostają na Tablicy. */
 export function isIdea(c: CardSnapshot): boolean {
   return !c.deletedAt && !c.date && !c.variantOf && !c.pinned && !c.frameId && !c.aiDraft

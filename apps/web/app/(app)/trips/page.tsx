@@ -1,4 +1,4 @@
-import { daysBetween, leaveInYear, personLeaveDays, regionOf, todayLocal } from '@planer/core'
+import { leaveInYear, periodLeaveDays, personLeaveDays, regionOf, todayIn } from '@planer/core'
 import type { Trip } from '@planer/core/db'
 import { getLeaveRegions } from '@planer/core/settings'
 import { CalendarDays, Plus } from 'lucide-react'
@@ -6,14 +6,14 @@ import Link from 'next/link'
 import { connection } from 'next/server'
 import { ProfilePhoto } from '@/components/profile/profile-photo'
 import { TopBar } from '@/components/top-bar'
-import { CurrentTrip } from '@/components/trips/current-trip'
-import { countryName, Flag } from '@/components/trips/flag'
 import { TripRow } from '@/components/trips/trip-row'
+import { TripTimeline } from '@/components/trips/trip-timeline'
 import { buttonClass, SectionLabel } from '@/components/ui'
 import { getCurrentUser } from '@/lib/auth/user'
 import { listLeave } from '@/lib/leave'
 import { listProfiles } from '@/lib/profiles'
 import { tripSummary } from '@/lib/trip-summary'
+import { buildTimeline } from '@/lib/trip-timeline'
 import { listTrips } from '@/lib/trips'
 
 /** Zwinięta grupa (minione, archiwum): wiersz z liczbą, po rozwinięciu wyjazdy. */
@@ -43,7 +43,7 @@ const LEAVE_YEARS = 3
 
 export default async function TripsPage() {
   await connection()
-  const today = todayLocal()
+  const today = todayIn()
   const year = Number(today.slice(0, 4))
   const [user, { current, upcoming, past, archived }, leave, region] = await Promise.all([
     getCurrentUser(),
@@ -71,7 +71,21 @@ export default async function TripsPage() {
   const leaveYears = Array.from({ length: LEAVE_YEARS }, (_, i) => yearText(year + i)).filter(
     (r, i) => r.any || i === 0,
   )
-  const summaries = await Promise.all(current.map((t) => tripSummary(t, today)))
+  const summaries = new Map(
+    await Promise.all(current.map(async (t) => [t.id, await tripSummary(t, today)] as const)),
+  )
+  // Oś roku: wyjazdy od dziś i urlop, na który nie ma jeszcze wyjazdu.
+  const timeline = buildTimeline([...current, ...upcoming], leave, today)
+  const leaveDays = new Map(
+    leave.map((p) => {
+      const counts = periodLeaveDays(p, persons, region)
+      const text =
+        counts.length === 1
+          ? `${counts[0]?.days ?? 0} ${counts[0]?.days === 1 ? 'dzień' : 'dni'}`
+          : counts.map((c) => `${c.person} ${c.days}`).join(' · ')
+      return [p.id, text] as const
+    }),
+  )
   const empty = !current.length && !upcoming.length && !past.length && !archived.length
 
   return (
@@ -112,37 +126,16 @@ export default async function TripsPage() {
         </div>
       )}
 
-      {current.map((t, i) => (
-        <div key={t.id} className="mt-1">
-          <CurrentTrip
-            trip={t}
-            summary={summaries[i] as (typeof summaries)[number]}
-            today={today}
-            flag={<Flag country={t.country} className="h-[18px] w-[27px]" />}
-            country={countryName(t.country)}
-          />
-        </div>
-      ))}
-
-      {upcoming.length > 0 && <SectionLabel>nadchodzące</SectionLabel>}
-      {upcoming.map((t) => (
-        <TripRow
-          key={t.id}
-          trip={t}
-          countdown={t.startDate ? daysBetween(today, t.startDate) : undefined}
-        />
-      ))}
-
       <Link
         href="/leave"
         className="island mt-1 flex min-h-12 items-center gap-3 px-4 py-2 text-sm hover:text-accent"
       >
         <CalendarDays className="size-4 shrink-0 text-muted" aria-hidden="true" />
         <span className="flex-1">planer urlopów</span>
-        <span className="flex flex-col items-end text-muted tabular-nums">
+        <span className="flex flex-col items-end text-xs text-muted tabular-nums">
           {leaveYears.map((r) => (
             <span key={r.y}>
-              {r.y}: {r.text}
+              {r.y} · {r.text}
             </span>
           ))}
         </span>
@@ -150,6 +143,14 @@ export default async function TripsPage() {
           ›
         </span>
       </Link>
+
+      <TripTimeline
+        entries={timeline}
+        summaries={summaries}
+        leaveDays={leaveDays}
+        persons={persons}
+        today={today}
+      />
 
       <Folded label="minione" trips={past} />
       <Folded label="archiwum" trips={archived} />

@@ -3,6 +3,7 @@ import { Server } from '@hocuspocus/server'
 import { eq, getDb, sql, tripDocs, trips } from '@planer/core/db'
 import { authenticate } from './auth'
 import { rememberDigest, scheduleReminders, trackChange } from './notify'
+import { guardUpgrade } from './upgrade'
 
 // Serwer współedycji: jeden dokument Yjs na wyjazd (nazwa dokumentu = id wyjazdu),
 // stan trwały w trip_docs. Klienci i tak trzymają kopię w IndexedDB, więc to nie jedyna kopia.
@@ -24,13 +25,7 @@ const server = new Server<{ email: string }>({
   maxDebounce: 10_000,
 
   // Bez ważnego JWT nie ma nawet połączenia WebSocket.
-  async onUpgrade({ request }) {
-    const headers = new Headers()
-    for (const [key, value] of Object.entries(request.headers)) {
-      if (typeof value === 'string') headers.set(key, value)
-    }
-    await authenticate(headers)
-  },
+  onUpgrade: guardUpgrade,
 
   async onConnect({ requestHeaders, documentName, context }) {
     context.email = await authenticate(requestHeaders)

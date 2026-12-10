@@ -15,7 +15,7 @@ export type Place = {
 export function createPlaceCard(
   doc: Y.Doc,
   place: Place,
-  extra: { type?: CardType; x?: number; y?: number; date?: string } = {},
+  extra: { type?: CardType; x?: number; y?: number; date?: string; id?: string } = {},
 ): string {
   const location = {
     name: place.name,
@@ -33,6 +33,7 @@ export function createPlaceCard(
     },
     new Date(),
     [place.name, place.address, place.note].filter(Boolean).join('\n'),
+    extra.id,
   )
 }
 

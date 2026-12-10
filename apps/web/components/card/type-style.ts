@@ -12,22 +12,42 @@ import {
 // Klasy pełne, żeby Tailwind je znalazł.
 export const TYPE_STYLE: Record<
   CardType,
-  { icon: LucideIcon; text: string; chip: string; bar: string }
+  { icon: LucideIcon; text: string; chip: string; bar: string; solid: string }
 > = {
-  stay: { icon: BedDouble, text: 'text-plum', chip: 'bg-plum/15 text-plum', bar: 'bg-plum' },
-  sight: { icon: Landmark, text: 'text-teal', chip: 'bg-teal/15 text-teal', bar: 'bg-teal' },
+  stay: {
+    icon: BedDouble,
+    text: 'text-plum',
+    chip: 'bg-plum/15 text-plum',
+    bar: 'bg-plum',
+    solid: 'bg-plum text-panel',
+  },
+  sight: {
+    icon: Landmark,
+    text: 'text-teal',
+    chip: 'bg-teal/15 text-teal',
+    bar: 'bg-teal',
+    solid: 'bg-teal text-panel',
+  },
   food: {
     icon: UtensilsCrossed,
     text: 'text-orange',
     chip: 'bg-orange/15 text-orange',
     bar: 'bg-orange',
+    solid: 'bg-orange text-panel',
   },
-  transport: { icon: TrainFront, text: 'text-blue', chip: 'bg-blue/15 text-blue', bar: 'bg-blue' },
+  transport: {
+    icon: TrainFront,
+    text: 'text-blue',
+    chip: 'bg-blue/15 text-blue',
+    bar: 'bg-blue',
+    solid: 'bg-blue text-panel',
+  },
   note: {
     icon: StickyNote,
     text: 'text-subtle',
     chip: 'bg-subtle/15 text-subtle',
     bar: 'bg-subtle',
+    solid: 'bg-subtle text-panel',
   },
 }
 
