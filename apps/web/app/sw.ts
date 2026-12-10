@@ -78,22 +78,46 @@ const serwist = new Serwist({
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (event.request.method !== 'POST' || url.pathname !== '/share/receive') return
+  // Kopia przed odczytem: gdy nasz odczyt się nie uda, to samo żądanie idzie jeszcze do serwera.
+  const original = event.request.clone()
   event.respondWith(
     (async () => {
-      const form = await event.request.formData()
+      const share = (query = '') =>
+        Response.redirect(new URL(`/share${query}`, self.location.origin).href, 303)
+      // Każdy wyjątek tutaj to ekran „ERR_FAILED” zamiast planera (widziane na Androidzie przy
+      // udostępnianiu z Map w pływającym oknie), więc obie ścieżki mają zapas.
+      let form: FormData
+      try {
+        form = await event.request.formData()
+      } catch (error) {
+        console.warn('[share] odczyt formularza', error)
+        // Serwer ma własną obsługę udostępnienia bez service workera (dane w adresie, bez plików).
+        return fetch(original).catch(() => share())
+      }
       const text = (key: string) => {
         const value = form.get(key)
         return typeof value === 'string' && value.trim() ? value : undefined
       }
-      await shareStore.put('pending', {
-        id: randomId(),
-        title: text('title'),
-        text: text('text'),
-        url: text('url'),
-        files: form.getAll('files').filter((f): f is File => f instanceof File && f.size > 0),
-        createdAt: Date.now(),
-      })
-      return Response.redirect('/share', 303)
+      try {
+        await shareStore.put('pending', {
+          id: randomId(),
+          title: text('title'),
+          text: text('text'),
+          url: text('url'),
+          files: form.getAll('files').filter((f): f is File => f instanceof File && f.size > 0),
+          createdAt: Date.now(),
+        })
+        return share()
+      } catch (error) {
+        console.warn('[share] zapis w IndexedDB', error)
+        // Bez IndexedDB: tekst w adresie (ekran /share czyta go z parametrów), pliki przepadają.
+        const params = new URLSearchParams()
+        for (const key of ['title', 'text', 'url']) {
+          const value = text(key)
+          if (value) params.set(key, value.slice(0, 2000))
+        }
+        return share(`?${params}`)
+      }
     })(),
   )
 })
