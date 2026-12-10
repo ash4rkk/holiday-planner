@@ -18,7 +18,7 @@ export function ServiceWorker({ children }: { children: ReactNode }) {
 
   return (
     <SerwistProvider
-      swUrl="/serwist/sw.js"
+      swUrl="/sw.js"
       disable={process.env.NODE_ENV !== 'production'}
       // Po powrocie sieci Yjs sam dosyła zmiany — przeładowanie przerwałoby edycję.
       reloadOnOnline={false}

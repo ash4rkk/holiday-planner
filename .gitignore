@@ -9,6 +9,7 @@ coverage/
 next-env.d.ts
 /.readonly-password
 /apps/web/public/maplibre-gl-worker.mjs
-/apps/web/public/serwist/
+/apps/web/public/sw.js
+/apps/web/public/sw.js.map
 /apps/web/uploads/
 /apps/web/public/pdf.worker.min.mjs
