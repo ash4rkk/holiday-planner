@@ -84,6 +84,10 @@ _Avoid_: aktywna, zaplanowana
 **Karta**, która zostaje w swoim dniu przekreślona, ale nie jest już **w planie**.
 _Avoid_: anulowana, odwołana
 
+**Rezerwacja**:
+Czy do rzeczy z **karty** trzeba kupić bilet albo zarezerwować miejsce, gdzie to zrobić i do kiedy; czy już załatwione, mówi **status karty**.
+_Avoid_: booking, bilety
+
 **Kosz**:
 Miejsce usuniętych **kart**, z którego można je przywrócić przez 30 dni.
 _Avoid_: archiwum, usunięte
@@ -111,8 +115,12 @@ Powiadomienie liczone z **dojazdu**: kiedy trzeba ruszyć, żeby zdążyć na na
 _Avoid_: przypomnienie o wyjściu
 
 **Kwota**:
-Cena zapisana na **karcie**, w dowolnej walucie; pojedyncza albo jako **widełki**.
+Cena zapisana na **karcie**, w dowolnej walucie; pojedyncza albo jako **widełki**, za całość albo na osobę (wtedy liczy się razy **podróżni**).
 _Avoid_: cena, koszt
+
+**Podróżni**:
+Ilu ludzi jedzie na dany **wyjazd**; domyślnie dwoje.
+_Avoid_: osoby, uczestnicy
 
 **Widełki**:
 **Kwota** podana jako zakres „od–do”.
@@ -161,3 +169,15 @@ _Avoid_: draft, propozycja
 **Propozycja**:
 **Karta** albo zmiana zasugerowana w czacie, której nie ma w wyjeździe, dopóki osoba jej nie doda.
 _Avoid_: sugestia, szkic AI
+
+**Propozycja zmiany**:
+**Propozycja** dotycząca istniejącej **karty**, z wartościami „było” z chwili, gdy AI ją zaproponowało.
+_Avoid_: poprawka, edycja AI
+
+**Lokalny Claude**:
+Claude z subskrypcji na komputerze jednej z **osób**, który odpowiada zamiast API, gdy ten komputer jest połączony z planerem, i działa według tych samych zasad co AI planera.
+_Avoid_: subskrypcja, bridge, most
+
+**Nieaktualna propozycja zmiany**:
+**Propozycja zmiany**, której **karta** zmieniła się w polach tej zmiany od chwili propozycji.
+_Avoid_: konflikt, stara zmiana
