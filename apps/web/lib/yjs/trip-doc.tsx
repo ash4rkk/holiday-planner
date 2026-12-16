@@ -6,13 +6,11 @@ import {
   type AttachmentMeta,
   type CardSnapshot,
   type EdgeSnapshot,
-  type FrameSnapshot,
   type PackingItem,
   purgeTrash,
   readAttachments,
   readCards,
   readEdges,
-  readFrames,
   readPacking,
   readWidgets,
   type WidgetSnapshot,
@@ -278,10 +276,9 @@ export function usePresence<T = Record<string, unknown>>(): (T & { clientId: num
 // odczycie — nie obserwator subskrybenta. Inaczej zmiana z IndexedDB albo sync, która przyjdzie
 // między renderem a podpięciem subskrypcji (wejście w wyjazd), zostawiała pustą migawkę na stałe,
 // aż do odświeżenia strony.
-type Key = 'cards' | 'frames' | 'edges' | 'attachments' | 'packing' | 'widgets'
+type Key = 'cards' | 'edges' | 'attachments' | 'packing' | 'widgets'
 const READERS = {
   cards: readCards,
-  frames: readFrames,
   edges: readEdges,
   attachments: readAttachments,
   packing: readPacking,
@@ -295,7 +292,7 @@ const EMPTY: never[] = []
 function versionsOf(doc: Y.Doc): Record<Key, number> {
   let v = versions.get(doc)
   if (!v) {
-    const created = { cards: 0, frames: 0, edges: 0, attachments: 0, packing: 0, widgets: 0 }
+    const created = { cards: 0, edges: 0, attachments: 0, packing: 0, widgets: 0 }
     for (const key of KEYS) doc.getMap(key).observeDeep(() => created[key]++)
     versions.set(doc, created)
     v = created
@@ -388,10 +385,6 @@ export function useSettledCards(settle: boolean): CardSnapshot[] {
     return () => clearTimeout(timer)
   }, [cards, settle])
   return shown.current
-}
-
-export function useFrames(): FrameSnapshot[] {
-  return useDocMap('frames')
 }
 
 export function useEdges(): EdgeSnapshot[] {

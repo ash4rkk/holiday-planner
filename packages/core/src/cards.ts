@@ -48,7 +48,6 @@ export type CardFields = {
   y: number
   w: number
   h: number
-  frameId?: string
   date?: string // '2027-07-14'
   endDate?: string // noclegi, wynajem
   time?: string // '14:30'
@@ -153,9 +152,11 @@ export function inPlan(
   return Boolean(c.date || c.pinned) && !c.deletedAt && !c.skipped && !c.variantOf && !c.aiDraft
 }
 
-/** Pomysł: karta bez dnia, która czeka w drawerze. Przypięte, ramki i szkice AI zostają na Tablicy. */
-export function isIdea(c: CardSnapshot): boolean {
-  return !c.deletedAt && !c.date && !c.variantOf && !c.pinned && !c.frameId && !c.aiDraft
+/** Pomysł: karta bez dnia, która czeka w drawerze. Przypięte i szkice z importu zostają na Tablicy. */
+export function isIdea(
+  c: Pick<CardSnapshot, 'deletedAt' | 'date' | 'variantOf' | 'pinned' | 'aiDraft'>,
+): boolean {
+  return !c.deletedAt && !c.date && !c.variantOf && !c.pinned && !c.aiDraft
 }
 
 /** Warianty wg karty głównej, od najstarszego. */

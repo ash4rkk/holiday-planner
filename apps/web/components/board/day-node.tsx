@@ -8,7 +8,7 @@ import { useCards } from '@/lib/yjs/trip-doc'
 import { seedOf, sketchLine, sketchRoundRect } from './sketch'
 
 export type DayNodeType = Node<
-  { date: string; label: string; sub?: string; today?: boolean },
+  { date: string; label: string; sub?: string; today?: boolean; outside?: boolean },
   'day'
 >
 
@@ -68,6 +68,8 @@ export const DayNode = memo(function DayNode({ data, width, height }: NodeProps<
           </svg>
         </span>
         {data.sub && <span className="text-xs text-subtle">{data.sub}</span>}
+        {/* Karta z datą spoza wyjazdu: dzień zostaje widoczny, żeby karta nie zniknęła bez śladu. */}
+        {data.outside && <span className="text-xs text-amber">● poza datami wyjazdu</span>}
         <DayWeather date={data.date} cards={cards} className="ml-auto" />
       </div>
     </>

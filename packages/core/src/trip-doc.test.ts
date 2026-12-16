@@ -115,8 +115,23 @@ describe('groupCardsByDay', () => {
       ['2027-07-16', 3, 0],
     ])
     expect(g.days[2]?.cards.map((c) => c.type)).toEqual(['stay', 'food', 'sight'])
-    expect(g.undated).toHaveLength(1)
+    expect(g.ideas).toHaveLength(1)
+    expect(g.drafts).toEqual([])
     expect(g.trash).toHaveLength(1)
+  })
+
+  it('szkic bez dnia osobno, karta z dawnej ramki to zwykły pomysł', () => {
+    const doc = new Y.Doc()
+    const draft = createCard(doc, { type: 'sight', aiDraft: true })
+    const dated = createCard(doc, { type: 'sight', aiDraft: true, date: '2027-07-14' })
+    const framed = createCard(doc, { type: 'food' })
+    doc.getMap<Y.Map<unknown>>('cards').get(framed)?.set('frameId', 'stara-ramka')
+
+    const g = groupCardsByDay(readCards(doc), { startDate: '2027-07-14', endDate: '2027-07-14' })
+    expect(g.drafts.map((c) => c.id)).toEqual([draft])
+    expect(g.ideas.map((c) => c.id)).toEqual([framed])
+    expect(g.days[0]?.cards.map((c) => c.id)).toEqual([dated])
+    expect(isIdea(readCards(doc).find((c) => c.id === framed) as CardSnapshot)).toBe(true)
   })
 })
 
@@ -293,7 +308,7 @@ describe('pola z dokumentu bez typu (BUGS.md #15)', () => {
 
 describe('wartości spoza Y.Map w mapach dokumentu (BUGS.md #18)', () => {
   it('zwykły obiekt pod kluczem karty, ramki, strzałki, pliku i pakowania nie wywraca odczytu', async () => {
-    const { readFrames, readEdges, readWidgets, assignFrames } = await import('./board')
+    const { readEdges, readWidgets } = await import('./board')
     const { readAttachments } = await import('./attachments')
     const { readPacking } = await import('./packing')
     const { searchCards } = await import('./search')
@@ -309,13 +324,11 @@ describe('wartości spoza Y.Map w mapach dokumentu (BUGS.md #18)', () => {
     doc.getMap('packing').set('zly', bad)
     doc.getMap<Y.Map<unknown>>('cards').get(ok)?.set('variantOf', 'zly')
     expect(readCards(doc).map((c) => c.id)).toEqual([ok])
-    expect(readFrames(doc)).toEqual([])
     expect(readEdges(doc)).toEqual([])
     expect(readWidgets(doc)).toEqual([])
     expect(readAttachments(doc)).toEqual([])
     expect(readPacking(doc)).toEqual([])
     expect(searchCards(doc, 'zamek').map((h) => h.card.id)).toEqual([ok])
-    expect(() => assignFrames(doc)).not.toThrow()
     const other = createCard(doc, { type: 'sight' }, new Date(), 'Inna')
     expect(() => addVariant(doc, other, ok)).not.toThrow()
   })

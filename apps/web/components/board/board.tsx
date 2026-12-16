@@ -11,7 +11,6 @@ import {
   cardIsPast,
   chooseVariant,
   createCard,
-  createFrame,
   type DropTarget,
   dateRange,
   dayGaps,
@@ -19,7 +18,6 @@ import {
   dayOrder,
   daysBetween,
   deleteEdge,
-  deleteFrame,
   detachVariant,
   dropColumns,
   dropSlots,
@@ -27,7 +25,6 @@ import {
   edgesOf,
   formatDayHeader,
   formatShortDate,
-  framesOf,
   GRID,
   isBandStay,
   isIdea,
@@ -42,8 +39,6 @@ import {
   type Positions,
   placeWidget,
   removeWidget,
-  renameFrame,
-  resizeFrame,
   restorePositions,
   roundClock,
   segmentHitsRect,
@@ -73,15 +68,7 @@ import {
   useReactFlow,
   type Viewport,
 } from '@xyflow/react'
-import {
-  CalendarPlus,
-  ClipboardPaste,
-  Columns3,
-  Plus,
-  SquareDashed,
-  SquarePlus,
-  Undo2,
-} from 'lucide-react'
+import { CalendarPlus, ClipboardPaste, Columns3, Plus, SquarePlus, Undo2 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { extendTrip } from '@/app/(app)/trips/actions'
@@ -110,25 +97,11 @@ import { useDismiss } from '@/lib/use-dismiss'
 import { useTripNow } from '@/lib/use-trip-now'
 import { useWide } from '@/lib/use-wide'
 import { readPosition, savePosition, viewportKey } from '@/lib/view-position'
-import {
-  useAttachments,
-  useCards,
-  useEdges,
-  useFrames,
-  useTrip,
-  useWidgets,
-} from '@/lib/yjs/trip-doc'
-import {
-  type BoardApi,
-  BoardContext,
-  frameNodeId,
-  type Selection,
-  widgetNodeId,
-} from './board-context'
+import { useAttachments, useCards, useEdges, useTrip, useWidgets } from '@/lib/yjs/trip-doc'
+import { type BoardApi, BoardContext, type Selection, widgetNodeId } from './board-context'
 import { CardMenu } from './card-menu'
 import { CardNode } from './card-node'
 import { DayNode } from './day-node'
-import { FrameNode } from './frame-node'
 import { controlsBottom, type IdeaDrag, IdeasDrawer } from './ideas-drawer'
 import { DropNode, NowNode, SlotNode } from './now-node'
 import { PackingNode } from './packing-node'
@@ -139,7 +112,6 @@ import { VariantNode } from './variant-node'
 
 const nodeTypes = {
   card: CardNode,
-  frame: FrameNode,
   day: DayNode,
   now: NowNode,
   drop: DropNode,
@@ -214,7 +186,6 @@ function DaySkies({
 function BoardCanvas() {
   const { trip, doc, ready, provider, templates } = useTrip()
   const cards = useCards()
-  const frames = useFrames()
   const widgets = useWidgets()
   const edges = useEdges()
   const sheet = useCardSheet()
@@ -288,20 +259,6 @@ function BoardCanvas() {
     setNodes((prev) => {
       const prevById = new Map(prev.map((n) => [n.id, n]))
       const next: Node[] = [
-        ...frames.map(
-          (f): Node => ({
-            id: frameNodeId(f.id),
-            type: 'frame',
-            position: { x: f.x, y: f.y },
-            width: f.w,
-            height: f.h,
-            zIndex: 0,
-            selectable: false,
-            draggable: false,
-            style: { pointerEvents: 'none' },
-            data: { frame: f },
-          }),
-        ),
         ...onBoard.map(
           (c): Node => ({
             id: c.id,
@@ -349,7 +306,7 @@ function BoardCanvas() {
         }
       })
     })
-  }, [onBoard, variants, frames, fileCounts, widgets])
+  }, [onBoard, variants, fileCounts, widgets])
 
   const days = useMemo(() => dayOrder(live.filter((c) => !isBandStay(c))), [live])
   const now = useTripNow()
@@ -437,6 +394,7 @@ function BoardCanvas() {
             date,
             label: formatDayHeader(date),
             sub: index ? `dzień ${index}` : undefined,
+            outside: Boolean(trip.startDate) && !index,
             today: date === now?.date,
           },
         },
@@ -731,7 +689,7 @@ function BoardCanvas() {
   const pinnedBand = useMemo(() => {
     const band = new Map<string, { x: number; y: number }>()
     const pinned = onBoard
-      .filter((c) => c.pinned && !c.date && !c.frameId)
+      .filter((c) => c.pinned && !c.date)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
     const frames = [...dayNodes, ...stayNodes]
     if (!pinned.length || !frames.length) return band
@@ -827,7 +785,6 @@ function BoardCanvas() {
         const selected =
           grouped ||
           (selection?.kind === 'card' && selection.id === n.id) ||
-          (selection?.kind === 'frame' && frameNodeId(selection.id) === n.id) ||
           (selection?.kind === 'widget' && widgetNodeId(selection.id) === n.id)
         const card = (n.data as { card?: CardSnapshot }).card
         const past = Boolean(now && card && cardIsPast(card, now, nextStart(card, live)))
@@ -1258,18 +1215,12 @@ function BoardCanvas() {
         setGroup(new Set())
         setSelection({ kind, id })
       }
-      const ids = many
-        ? [...group]
-        : kind === 'card'
-          ? [id]
-          : kind === 'widget'
-            ? [widgetNodeId(id)]
-            : [frameNodeId(id), ...live.filter((c) => c.frameId === id).map((c) => c.id)]
+      const ids = many ? [...group] : kind === 'card' ? [id] : [widgetNodeId(id)]
       const start = new Map<string, { x: number; y: number }>()
       for (const n of nodesRef.current) if (ids.includes(n.id)) start.set(n.id, { ...n.position })
       // Grupa tylko się przesuwa; upuszczanie na dzień i na kartę dotyczy pojedynczej karty.
       const card = kind === 'card' && !many ? live.find((c) => c.id === id) : undefined
-      const lead = kind === 'card' ? id : kind === 'widget' ? widgetNodeId(id) : frameNodeId(id)
+      const lead = kind === 'card' ? id : widgetNodeId(id)
       // Warianty rozgałęzionej karty jadą z nią.
       const moved = ids.flatMap((i) => [
         i,
@@ -1354,15 +1305,10 @@ function BoardCanvas() {
         }),
       )
       if (!d.dx && !d.dy) return
-      const moves: { cards: Positions; frames: Positions; widgets: Positions } = {
-        cards: {},
-        frames: {},
-        widgets: {},
-      }
+      const moves: { cards: Positions; widgets: Positions } = { cards: {}, widgets: {} }
       for (const [id, s] of d.start) {
         const p = { x: s.x + d.dx, y: s.y + d.dy }
-        if (id.startsWith('frame:')) moves.frames[id.slice(6)] = p
-        else if (id.startsWith('widget:')) moves.widgets[id.slice(7)] = p
+        if (id.startsWith('widget:')) moves.widgets[id.slice(7)] = p
         else moves.cards[id] = p
       }
       setUndo(null)
@@ -1384,23 +1330,6 @@ function BoardCanvas() {
       setSelection({ kind: 'card', id })
       setCardMenu({ id, x, y })
     },
-    renameFrame: (id) => {
-      const current = framesOf(doc).get(id)?.get('title') as string | undefined
-      void askText({ title: 'nazwa ramki', value: current ?? '' }).then(
-        (title) => title && renameFrame(doc, id, title),
-      )
-    },
-    deleteFrame: (id) => {
-      setSelection(null)
-      withUndo(doc, 'ramka usunięta', () => deleteFrame(doc, id))
-    },
-    resizeFrame: (id, { x, y, w, h }) =>
-      resizeFrame(doc, id, {
-        x: snapToGrid(x),
-        y: snapToGrid(y),
-        w: snapToGrid(w),
-        h: snapToGrid(h),
-      }),
     labelEdge: (id) => {
       const current = edgesOf(doc).get(id)?.get('label') as string | undefined
       void askText({
@@ -1487,15 +1416,6 @@ function BoardCanvas() {
 
   const menuItems = menu && [
     { label: 'nowa karta', icon: SquarePlus, run: () => addCard(menu.flow) },
-    {
-      label: 'ramka',
-      icon: SquareDashed,
-      run: () => {
-        const id = createFrame(doc, { x: snapToGrid(menu.flow.x), y: snapToGrid(menu.flow.y) })
-        setMenu(null)
-        setSelection({ kind: 'frame', id })
-      },
-    },
     {
       label: 'wklej link',
       icon: ClipboardPaste,
@@ -1846,7 +1766,7 @@ function BoardCanvas() {
         <ImportStatus />
         <DraftReview onEdit={(id) => sheet.open(id)} />
 
-        {ready && !live.length && !frames.length && (
+        {ready && !live.length && (
           <p className="pointer-events-none absolute inset-x-4 top-1/3 text-center text-sm text-subtle">
             pusta tablica · przytrzymaj tło albo dotknij +
           </p>

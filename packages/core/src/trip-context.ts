@@ -136,8 +136,13 @@ export function tripContext(
         ...(day.cards.length ? day.cards.map(block) : ['(nic nie zaplanowano)']),
       )
     }
-    if (groups.undated.length)
-      parts.push('## Pomysły (bez dnia — do ułożenia w plan)', ...groups.undated.map(block))
+    if (groups.drafts.length)
+      parts.push(
+        '## Szkice z importu (bez dnia — czekają na zatwierdzenie)',
+        ...groups.drafts.map(block),
+      )
+    if (groups.ideas.length)
+      parts.push('## Pomysły (bez dnia — do ułożenia w plan)', ...groups.ideas.map(block))
     return parts.join('\n\n')
   }
 

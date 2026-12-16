@@ -62,8 +62,9 @@ export function exportModel(
       cards: day.cards.map(item),
     })
   }
-  if (g.undated.length)
-    sections.push({ key: 'undated', heading: 'Bez daty', cards: g.undated.map(item) })
+  if (g.drafts.length)
+    sections.push({ key: 'drafts', heading: 'Szkice', cards: g.drafts.map(item) })
+  if (g.ideas.length) sections.push({ key: 'ideas', heading: 'Pomysły', cards: g.ideas.map(item) })
   return { trip, sections, cards }
 }
 

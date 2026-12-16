@@ -19,7 +19,7 @@ import { yMapEntries, yMapValues } from './ymap'
 
 // Dokument Yjs wyjazdu (docs/plan.md, „Dokument Yjs wyjazdu”):
 //   cards:  Y.Map<cardId, Y.Map>  — pola CardFields + `content: Y.XmlFragment`
-//   frames, edges — etap 2
+//   edges, widgets — Tablica (board.ts); `frames` z dawnych ramek-grup już nieczytane
 
 export type CardMap = Y.Map<unknown>
 
@@ -63,7 +63,6 @@ function tidyDay(doc: Y.Doc, date: string) {
   if (day.some((c) => c.x === undefined || c.y === undefined)) return
   const xs = day.map((c) => c.x as number)
   if (Math.max(...xs) - Math.min(...xs) >= CARD_SIZE.w / 2) return
-  if (day.some((c) => c.card.get('frameId'))) return
   if (
     day.every((c, i) => !i || (c.y as number) > ((day[i - 1] as (typeof day)[number]).y as number))
   )
@@ -243,11 +242,10 @@ export function undoable(
   change: () => void,
 ): { undo: () => void; dispose: () => void } {
   const origin = Symbol('undoable')
-  // Karty, ramki, strzałki i lista pakowania: usunięcie ramki zmienia też karty, które w niej leżały.
+  // Karty, strzałki i lista pakowania.
   // Załączniki też: scalanie duplikatów przepisuje plikom `cardId`, a „cofnij” ma to odwrócić.
   const scope = [
     cardsOf(doc),
-    doc.getMap('frames'),
     doc.getMap('edges'),
     doc.getMap('packing'),
     doc.getMap('attachments'),
@@ -375,7 +373,6 @@ export function readCard(id: string, card: CardMap): CardSnapshot {
     updatedAt: str(fields.updatedAt) ?? '',
     deletedAt: str(fields.deletedAt),
     variantOf: str(fields.variantOf),
-    frameId: str(fields.frameId),
     x: coord(fields.x) ?? 0,
     y: coord(fields.y) ?? 0,
     w: coord(fields.w) ?? CARD_SIZE.w,
@@ -420,11 +417,11 @@ function promote(doc: Y.Doc, id: string, mainId: string) {
   const card = cardMap(doc, id)
   const main = cardMap(doc, mainId)
   if (!card || !main) return
-  for (const key of ['date', 'endDate', 'frameId', 'x', 'y']) {
+  for (const key of ['date', 'endDate', 'x', 'y']) {
     if (main.has(key)) card.set(key, main.get(key))
     else card.delete(key)
   }
-  for (const key of ['date', 'endDate', 'frameId', 'variantChosen']) main.delete(key)
+  for (const key of ['date', 'endDate', 'variantChosen']) main.delete(key)
   for (const other of yMapValues(cardsOf(doc))) {
     if (other.get('variantOf') === mainId) other.set('variantOf', id)
   }
@@ -443,7 +440,7 @@ export function addVariant(doc: Y.Doc, id: string, target: string, now = new Dat
     for (const other of yMapValues(cards)) {
       if (other.get('variantOf') === id) other.set('variantOf', mainId)
     }
-    for (const key of ['date', 'endDate', 'frameId', 'variantChosen']) card.delete(key)
+    for (const key of ['date', 'endDate', 'variantChosen']) card.delete(key)
     if (!card.get('time') && main.get('time')) card.set('time', main.get('time'))
     card.set('variantOf', mainId)
     card.set('updatedAt', now.toISOString())
@@ -466,17 +463,14 @@ export function chooseVariant(doc: Y.Doc, id: string, now = new Date()) {
   })
 }
 
-/**
- * „Do pomysłów”: karta bez dnia, nieprzypięta i poza ramką (inaczej nie trafi do drawera); wariant
- * wychodzi ze stosu.
- */
+/** „Do pomysłów”: karta bez dnia i nieprzypięta (inaczej nie trafi do drawera); wariant wychodzi ze stosu. */
 export function moveToIdeas(doc: Y.Doc, id: string, now = new Date()) {
   const card = cardMap(doc, id)
   if (!card) return
   doc.transact(() => {
     if (card.get('variantOf')) detachVariant(doc, id, now)
     else moveCardToDay(doc, id, undefined)
-    for (const key of ['pinned', 'frameId', 'aiDraft', 'skipped']) card.delete(key)
+    for (const key of ['pinned', 'aiDraft', 'skipped']) card.delete(key)
     card.set('updatedAt', now.toISOString())
   })
 }
@@ -499,7 +493,9 @@ export type DayGroup = { date: string; dayIndex?: number; cards: CardSnapshot[] 
 export type ListGroups = {
   pinned: CardSnapshot[]
   days: DayGroup[]
-  undated: CardSnapshot[]
+  /** Szkice z importu bez dnia: czekają na zatwierdzenie, więc nie są pomysłami. */
+  drafts: CardSnapshot[]
+  ideas: CardSnapshot[]
   trash: CardSnapshot[]
 }
 
@@ -513,7 +509,7 @@ function byTimeThenCreated(a: CardSnapshot, b: CardSnapshot): number {
 
 /**
  * Grupy Listy: przypięte bez dnia na górze (przypięte z dniem zostają w swoim dniu), potem dni (wszystkie dni wyjazdu, także puste, plus dni spoza
- * zakresu, w których są karty), na końcu „bez daty”. Karty z kosza osobno.
+ * zakresu, w których są karty), szkice bez dnia i pomysły. Karty z kosza osobno.
  */
 export function groupCardsByDay(
   cards: CardSnapshot[],
@@ -531,10 +527,11 @@ export function groupCardsByDay(
   if (trip.startDate) {
     for (const d of dateRange(trip.startDate, trip.endDate ?? trip.startDate)) byDate.set(d, [])
   }
-  const undated: CardSnapshot[] = []
+  const drafts: CardSnapshot[] = []
+  const ideas: CardSnapshot[] = []
   for (const card of rest) {
     if (!card.date) {
-      undated.push(card)
+      ;(card.aiDraft ? drafts : ideas).push(card)
       continue
     }
     const list = byDate.get(card.date) ?? []
@@ -550,7 +547,13 @@ export function groupCardsByDay(
       cards: list.sort(byTimeThenCreated),
     }))
 
-  return { pinned, days, undated: undated.sort(byTimeThenCreated), trash }
+  return {
+    pinned,
+    days,
+    drafts: drafts.sort(byTimeThenCreated),
+    ideas: ideas.sort(byTimeThenCreated),
+    trash,
+  }
 }
 
 /** Numer dnia wyjazdu (1 = pierwszy dzień) albo undefined poza zakresem. */

@@ -3,9 +3,7 @@ import * as Y from 'yjs'
 import {
   arrangeByDays,
   createEdge,
-  createFrame,
   dayOrder,
-  deleteFrame,
   dropColumns,
   dropSlots,
   dropTarget,
@@ -14,7 +12,6 @@ import {
   nowLineY,
   placeWidget,
   readEdges,
-  readFrames,
   readWidgets,
   removeWidget,
   restorePositions,
@@ -39,33 +36,12 @@ import {
 
 const byId = (doc: Y.Doc, id: string) => readCards(doc).find((c) => c.id === id)
 
-describe('ramki', () => {
-  it('karta w ramce dostaje frameId, po wyjęciu go traci', () => {
+describe('moveItems', () => {
+  it('zapisuje pozycje kart', () => {
     const doc = new Y.Doc()
     const card = createCard(doc, { type: 'note', x: 50, y: 50 })
-    const frame = createFrame(doc, { x: 0, y: 0, title: 'Rzym' })
-    expect(byId(doc, card)?.frameId).toBe(frame)
-    moveItems(doc, { cards: { [card]: { x: 2000, y: 2000 } } })
-    expect(byId(doc, card)?.frameId).toBeUndefined()
-  })
-
-  it('usunięcie ramki zostawia karty', () => {
-    const doc = new Y.Doc()
-    const card = createCard(doc, { type: 'note', x: 50, y: 50 })
-    const frame = createFrame(doc, { x: 0, y: 0 })
-    deleteFrame(doc, frame)
-    expect(readFrames(doc)).toHaveLength(0)
-    expect(byId(doc, card)).toMatchObject({ x: 50, y: 50 })
-    expect(byId(doc, card)?.frameId).toBeUndefined()
-  })
-
-  it('wybiera najmniejszą z zachodzących ramek', () => {
-    const doc = new Y.Doc()
-    createFrame(doc, { x: 0, y: 0, w: 2000, h: 2000 })
-    const small = createFrame(doc, { x: 0, y: 0, w: 400, h: 300 })
-    const card = createCard(doc, { type: 'note', x: 10, y: 10 })
-    moveItems(doc, {})
-    expect(byId(doc, card)?.frameId).toBe(small)
+    moveItems(doc, { cards: { [card]: { x: 2000.4, y: 2000 } } })
+    expect(byId(doc, card)).toMatchObject({ x: 2000, y: 2000 })
   })
 })
 
@@ -196,15 +172,6 @@ describe('kolumna dnia po godzinach', () => {
     expect(byId(doc, a)).toMatchObject({ x: 0, y: 500 })
     expect(byId(doc, b)).toMatchObject({ x: 600, y: 0 })
   })
-
-  it('karty w ramce zostają bez zmian', () => {
-    const doc = new Y.Doc()
-    const a = createCard(doc, { type: 'sight', date, time: '09:00', x: 0, y: 0 })
-    createCard(doc, { type: 'food', date, time: '12:00', x: 0, y: 300 })
-    createFrame(doc, { x: -50, y: -50, w: 900, h: 900 })
-    updateCard(doc, a, { time: '15:00' })
-    expect(byId(doc, a)?.y).toBe(0)
-  })
 })
 
 describe('nowLineY', () => {
@@ -313,7 +280,7 @@ describe('warianty', () => {
     expect(card?.date).toBeUndefined()
     expect(isIdea(card as CardSnapshot)).toBe(false)
     expect(dayOrder(readCards(doc))).toEqual([{ date, ids: [main] }])
-    expect(groupCardsByDay(readCards(doc)).undated).toEqual([])
+    expect(groupCardsByDay(readCards(doc)).ideas).toEqual([])
   })
 
   it('wybór zamienia karty miejscami i układa kolumnę', () => {

@@ -281,6 +281,14 @@ export function TripList() {
           </section>
         )}
 
+        {/* Szkice z importu bez dnia czekają na decyzję, więc stoją przed dniami, a nie wśród pomysłów. */}
+        {groups.drafts.length > 0 && (
+          <section className="flex flex-col gap-1">
+            <SectionLabel>szkice</SectionLabel>
+            {groups.drafts.map((c) => tile(c))}
+          </section>
+        )}
+
         {/* Do wczytania dokumentu z telefonu: kształt dni zamiast pustych nagłówków, które potem
             wypełniłyby się kartami naraz. */}
         {!ready && (
@@ -340,6 +348,9 @@ export function TripList() {
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
+                      {trip.startDate && !day.dayIndex && (
+                        <span className="text-xs text-amber">● poza datami wyjazdu</span>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
                       {/* Pogoda | suma dnia: kreska tylko między tym, co jest. */}
@@ -432,10 +443,10 @@ export function TripList() {
             )
           })}
 
-        {groups.undated.length > 0 && (
+        {groups.ideas.length > 0 && (
           <section className="flex flex-col gap-1">
             <SectionLabel>pomysły</SectionLabel>
-            {groups.undated.map((c) => tile(c))}
+            {groups.ideas.map((c) => tile(c))}
           </section>
         )}
 

@@ -4,27 +4,17 @@ import { byDayPlace, byTime, CARD_SIZE, type CardSnapshot, GRID, snapToGrid } fr
 import { dateRange } from './dates'
 import { roundClock, shiftClock, TYPICAL_STAY_MIN } from './gaps'
 import { cardsOf } from './trip-doc'
-import { yMapEntries, yMapValues } from './ymap'
+import { yMapEntries } from './ymap'
 
 // Tablica w dokumencie wyjazdu:
-//   frames: Y.Map<frameId, Y.Map{ title, x, y, w, h }>   — ramki-grupy
 //   edges:  Y.Map<edgeId, Y.Map{ from, to, label? }>     — strzałki między kartami
 //   widgets: Y.Map<kind, Y.Map{ x, y }>                  — widżety postawione z „+” (lista pakowania)
-// Karty mają pozycje bezwzględne; przynależność do ramki to pole karty `frameId`.
+// Karty mają pozycje bezwzględne. Dawne ramki-grupy (mapa `frames`, pole karty `frameId`) zostają
+// w starych dokumentach, ale nic ich już nie czyta: ramki na Tablicy to tylko obrysy dni.
 
-export type FrameSnapshot = {
-  id: string
-  title: string
-  x: number
-  y: number
-  w: number
-  h: number
-}
 export type EdgeSnapshot = { id: string; from: string; to: string; label?: string }
 export type Rect = { x: number; y: number; w: number; h: number }
-export type Positions = Record<string, { x: number; y: number; frameId?: string }>
-
-export const FRAME_SIZE = { w: 600, h: 400 } as const
+export type Positions = Record<string, { x: number; y: number }>
 
 /** Widżety Tablicy: każdy rodzaj najwyżej raz (to skrót do czegoś, co wyjazd ma i tak). */
 export const WIDGET_KINDS = ['packing'] as const
@@ -35,10 +25,6 @@ export const WIDGET_SIZE: Record<WidgetKind, { w: number; h: number }> = {
 }
 // „Ułóż wg dni”: odstęp kolumn mieści obrysy dni (web: DAY_PAD), a pionowy — strzałki kolejności.
 const DAY_GAP = { x: GRID * 6, y: GRID * 3 }
-
-export function framesOf(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
-  return doc.getMap<Y.Map<unknown>>('frames')
-}
 
 export function edgesOf(doc: Y.Doc): Y.Map<Y.Map<unknown>> {
   return doc.getMap<Y.Map<unknown>>('edges')
@@ -52,13 +38,6 @@ function toYMap(values: Record<string, unknown>): Y.Map<unknown> {
   const map = new Y.Map<unknown>()
   for (const [k, v] of Object.entries(values)) if (v !== undefined) map.set(k, v)
   return map
-}
-
-export function readFrames(doc: Y.Doc): FrameSnapshot[] {
-  return yMapEntries(framesOf(doc)).map(([id, f]) => ({
-    id,
-    ...(f.toJSON() as Omit<FrameSnapshot, 'id'>),
-  }))
 }
 
 export function readEdges(doc: Y.Doc): EdgeSnapshot[] {
@@ -92,50 +71,10 @@ export function removeWidget(doc: Y.Doc, kind: WidgetKind) {
   widgetsOf(doc).delete(kind)
 }
 
-// ---------- ramki ----------
-
-export function createFrame(
-  doc: Y.Doc,
-  frame: Partial<Omit<FrameSnapshot, 'id'>> & { x: number; y: number },
-): string {
-  const id = nanoid(12)
-  doc.transact(() => {
-    framesOf(doc).set(id, toYMap({ title: 'ramka', ...FRAME_SIZE, ...frame }))
-    assignFrames(doc)
-  })
-  return id
-}
-
-export function renameFrame(doc: Y.Doc, id: string, title: string) {
-  framesOf(doc).get(id)?.set('title', title)
-}
-
-/** Nowy prostokąt ramki (po zmianie rozmiaru); karty przypisują się na nowo. */
-export function resizeFrame(doc: Y.Doc, id: string, rect: Rect) {
-  const frame = framesOf(doc).get(id)
-  if (!frame) return
-  doc.transact(() => {
-    for (const [k, v] of Object.entries(rect)) frame.set(k, Math.round(v))
-    assignFrames(doc)
-  })
-}
-
-/** Usuwa ramkę; jej karty zostają na miejscu, bez ramki. */
-export function deleteFrame(doc: Y.Doc, id: string) {
-  doc.transact(() => {
-    framesOf(doc).delete(id)
-    for (const card of yMapValues(cardsOf(doc)))
-      if (card.get('frameId') === id) card.delete('frameId')
-  })
-}
-
 // ---------- przesuwanie ----------
 
-/** Zapis pozycji po przeciągnięciu kart i ramek. Ramka niesie swoje karty (przesuwa je wywołujący). */
-export function moveItems(
-  doc: Y.Doc,
-  moves: { cards?: Positions; frames?: Positions; widgets?: Positions },
-) {
+/** Zapis pozycji po przeciągnięciu kart i widżetów. */
+export function moveItems(doc: Y.Doc, moves: { cards?: Positions; widgets?: Positions }) {
   doc.transact(() => {
     for (const [kind, p] of Object.entries(moves.widgets ?? {})) {
       const widget = widgetsOf(doc).get(kind)
@@ -146,41 +85,6 @@ export function moveItems(
       const card = cardsOf(doc).get(id)
       card?.set('x', Math.round(p.x))
       card?.set('y', Math.round(p.y))
-    }
-    for (const [id, p] of Object.entries(moves.frames ?? {})) {
-      const frame = framesOf(doc).get(id)
-      frame?.set('x', Math.round(p.x))
-      frame?.set('y', Math.round(p.y))
-    }
-    assignFrames(doc)
-  })
-}
-
-/** Ramka, w której leży środek karty (najmniejsza, gdy ramki na siebie zachodzą). */
-export function frameAt(frames: FrameSnapshot[], card: Rect): string | undefined {
-  const cx = card.x + card.w / 2
-  const cy = card.y + card.h / 2
-  return frames
-    .filter((f) => cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h)
-    .sort((a, b) => a.w * a.h - b.w * b.h)[0]?.id
-}
-
-/** Przelicza `frameId` wszystkich kart z ich pozycji. */
-export function assignFrames(doc: Y.Doc) {
-  const frames = readFrames(doc)
-  doc.transact(() => {
-    for (const card of yMapValues(cardsOf(doc))) {
-      const rect = {
-        x: card.get('x') as number,
-        y: card.get('y') as number,
-        w: (card.get('w') as number) ?? CARD_SIZE.w,
-        h: (card.get('h') as number) ?? CARD_SIZE.h,
-      }
-      const frameId = frameAt(frames, rect)
-      if (frameId !== card.get('frameId')) {
-        if (frameId) card.set('frameId', frameId)
-        else card.delete('frameId')
-      }
     }
   })
 }
@@ -458,14 +362,13 @@ export function arrangeByDays(
       const day = dated.filter((c) => c.date === date).sort(byDayPlace)
       let y = originY
       for (const card of day) {
-        previous[card.id] = { x: card.x, y: card.y, frameId: card.frameId }
+        previous[card.id] = { x: card.x, y: card.y }
         const map = cardsOf(doc).get(card.id)
         map?.set('x', originX + col * (CARD_SIZE.w + DAY_GAP.x))
         map?.set('y', y)
         y += (card.h ?? CARD_SIZE.h) + DAY_GAP.y
       }
     }
-    assignFrames(doc)
   })
   return previous
 }
@@ -478,8 +381,6 @@ export function restorePositions(doc: Y.Doc, positions: Positions) {
       if (!card) continue
       card.set('x', p.x)
       card.set('y', p.y)
-      if (p.frameId) card.set('frameId', p.frameId)
-      else card.delete('frameId')
     }
   })
 }

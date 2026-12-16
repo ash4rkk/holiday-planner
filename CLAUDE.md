@@ -6,7 +6,7 @@ Prywatna PWA dla 2 osób: każdy wyjazd to tablica kart Markdown z miejscami z G
 
 - Etap 0 (fundament) — zrobiony: monorepo, Postgres + Drizzle, proxy JWT Cloudflare Access, motyw Vague, Docker Compose pod układ serwera z portfolio.
 - Etap 1 (karty i Lista) — zrobiony na gałęzi `etap-1`: wyjazdy (Postgres, server actions), dokument Yjs wyjazdu w IndexedDB (`lib/yjs/trip-doc.tsx`, model w `packages/core/src/trip-doc.ts`), arkusz karty z Tiptap (`components/card/`), Lista z dniami, filtrami i koszem. Karty są na razie tylko na urządzeniu — sync w etapie 3.
-- Etap 2 (Tablica) — zrobiony na gałęzi `etap-2`: React Flow (`components/board/`), ramki i strzałki w dokumencie Yjs (`packages/core/src/board.ts`), gesty: tap zaznacza, tap w zaznaczoną otwiera, przytrzymanie przeciąga (`use-hold-drag.ts`), przytrzymanie tła = menu; „ułóż wg dni” z jednym cofnij. Nowych strzałek ręcznych się już nie rysuje (kropki usunięte), istniejące zostają.
+- Etap 2 (Tablica) — zrobiony na gałęzi `etap-2`: React Flow (`components/board/`), strzałki w dokumencie Yjs (`packages/core/src/board.ts`); ręczne ramki-grupy usunięte w grudniu 2026 (mapa `frames` i pole `frameId` zostają w starych dokumentach, nic ich nie czyta — ramka na Tablicy to tylko obrys dnia z dat wyjazdu; szkice z importu bez dnia mają na Liście sekcję „szkice”), gesty: tap zaznacza, tap w zaznaczoną otwiera, przytrzymanie przeciąga (`use-hold-drag.ts`), przytrzymanie tła = menu; „ułóż wg dni” z jednym cofnij. Nowych strzałek ręcznych się już nie rysuje (kropki usunięte), istniejące zostają.
 - Etap 3 (sync i offline) — zrobiony na gałęzi `etap-3`: serwer Hocuspocus (`apps/sync`, auth JWT Access przy upgrade, stan w `trip_docs`), provider w `lib/yjs/trip-doc.tsx` (status: na żywo / offline / sesja wygasła), awatary, kursory na tablicy, kursory w edytorze, PWA (Serwist: `app/sw.ts` → `/sw.js`, manifest, ikony z `app/icons`).
 - Etap 4 (miejsca) — zrobiony na gałęzi `etap-4`: Share Target (SW zapisuje udostępnienie w IndexedDB → `/share` → kolejka `outbox` → `/api/inbox`, działa offline), rozwijanie linków Google Maps (`packages/core/src/maps.ts` + `lib/maps-resolve.ts`, zapas: Nominatim), skrzynka (`inbox_items`), wklejanie linku („+” i menu tablicy), mini-mapy i nawigacja w karcie, widok Mapa z trasą dnia (MapLibre + OpenFreeMap).
 - Etap 5 (pliki i linki) — zrobiony na gałęzi `etap-5`: załączniki (`attachments`, pliki w `UPLOAD_DIR`, typ rozpoznawany z bajtów, metadane w mapie `attachments` dokumentu Yjs), podgląd w aplikacji (PDF.js), pliki aktywnego wyjazdu w cache `attachments` (SW cache-first + `lib/offline-files.ts`), podglądy Open Graph (`lib/safe-fetch.ts` z ochroną SSRF), szablony kart (`card_templates`, „z szablonu” w „+”, „zapisz jako szablon”).
@@ -151,3 +151,17 @@ pnpm db:sample           # przykład „Lizbona (przykład)” z datami od dziś
 - Migracje addytywne; każda trafia na produkcję (serwis `planer-migrate` przy deployu) i do lokalnej bazy (`pnpm db:migrate`).
 - Na serwerze tylko odczyt, chyba że wprost poproszono o deploy lub zmianę; każdą komendę `ssh server` pokaż przed uruchomieniem.
 - Jeden etap = jedna gałąź (`etap-N`); na starcie etapu plan, potem małe kroki z testem na telefonie.
+
+## Agent skills
+
+### Issue tracker
+
+Issue i specyfikacje jako pliki markdown w `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Domyślne role: needs-triage, needs-info, ready-for-agent, ready-for-human, wontfix (linia `Status:` w pliku issue). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `GLOSSARY.md` + `docs/adr/` w korzeniu repo. See `docs/agents/domain.md`.
