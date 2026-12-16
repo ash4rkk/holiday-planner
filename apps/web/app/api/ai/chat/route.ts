@@ -15,27 +15,21 @@ import { aiConversations, aiMessages, and, asc, desc, eq, getDb, sql, users } fr
 import { sendPush } from '@planer/core/push'
 import { getAiPushEnabled } from '@planer/core/settings'
 import { z } from 'zod'
-import {
-  budgetAllows,
-  MONTHLY_BUDGET_PLN,
-  recordUsage,
-  spentThisMonthPln,
-  WORST_CASE,
-} from '@/lib/ai/budget'
+import { budgetAllows, MONTHLY_BUDGET_PLN, spentThisMonthPln, WORST_CASE } from '@/lib/ai/budget'
 import { activeRun, endRun, startRun } from '@/lib/ai/chat-runs'
-import { AI_MODEL, aiConfigured, anthropic, fallback } from '@/lib/ai/client'
+import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 import { conversationTitle } from '@/lib/ai/conversation-title'
 import { dayFacts } from '@/lib/ai/day-facts'
 import { attachmentBlock } from '@/lib/ai/files'
 import { isPlanningQuestion } from '@/lib/ai/planning'
 import { CHAT_INSTRUCTIONS } from '@/lib/ai/prompts'
+import { type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
 import { CHAT_TOOLS } from '@/lib/ai/tools'
 import { attachmentInDoc, loadTripDoc, nowInTrip, tripContextFor } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
 import { geocode, resolvePlace } from '@/lib/maps-resolve'
 import { getTrip } from '@/lib/trips'
 
-type Param = Anthropic.Beta.BetaMessageParam
 const MAX_ROUNDS = 6
 // Zapas na wynik narzędzia w następnej rundzie (PDF biletu to ok. 1500 tokenów na stronę).
 const TOOL_RESULT_TOKENS = 20_000
@@ -284,7 +278,6 @@ export async function POST(request: Request) {
     endRun(tripId, run)
     throw error
   }
-  const turn: Param[] = [{ role: 'user', content: [{ type: 'text', text: prompt }] }]
 
   const encoder = new TextEncoder()
   let connected = true
@@ -323,12 +316,74 @@ export async function POST(request: Request) {
 
   async function answerInBackground(send: (event: string, data: unknown) => void) {
     let answer = ''
-    const sources = new Map<string, string>()
+    let sources: { url: string; title: string }[] = []
     const proposed: CardProposal[] = []
     const changed: CardChange[] = []
     const signal = run.controller.signal
-    let current: ReturnType<ReturnType<typeof anthropic>['beta']['messages']['stream']> | undefined
     let failure: unknown
+    const say = (delta: string) => {
+      answer += delta
+      send('text', { delta })
+    }
+
+    /** Narzędzie czatu (z każdej drogi AI): propozycje, sprawdzenie miejsca, odczyt pliku. */
+    async function handleTool({ name, input }: ToolCall): Promise<ToolResult> {
+      const t = trip as NonNullable<typeof trip>
+      if (name === 'propose_cards') {
+        const cards = normalizeProposals(input, t)
+        send('status', { text: 'szukam miejsc na mapie…' })
+        // Kolejno, nie równolegle: Nominatim przyjmuje jedno zapytanie na sekundę.
+        for (const card of cards) {
+          const location = await locate(card.place, card.address)
+          if (location) card.location = location
+          const destination = card.destinationName && (await locate(card.destinationName))
+          if (destination) card.destination = destination
+        }
+        proposed.push(...cards)
+        send('proposal', { cards })
+        return {
+          content: `Pokazano propozycji: ${cards.length}. Czekają na zatwierdzenie osoby — jeszcze ich nie ma w planie.`,
+        }
+      }
+      if (name === 'propose_place_check') {
+        const changes = normalizePlaceChecks(input, readCards(doc))
+        changed.push(...changes)
+        send('changes', { changes })
+        return {
+          content: `Pokazano sprawdzonych miejsc: ${changes.length}. Czekają na zatwierdzenie osoby.`,
+        }
+      }
+      if (name === 'propose_changes') {
+        const changes = normalizeChanges(input, readCards(doc), t)
+        const current = readCards(doc)
+        for (const change of changes) {
+          if (!change.place && !change.address) continue
+          // Sam adres (bez nowej nazwy): nazwa zostaje ta z karty, inaczej adres stałby się
+          // nazwą miejsca („Bastion Rybacki” → „Szentháromság tér 5…”).
+          const card = current.find((c) => c.id === change.cardId)
+          const placeName = change.place ?? (card?.location?.name || card?.title || undefined)
+          const location = await locate(placeName, change.address)
+          if (location) change.location = location
+        }
+        changed.push(...changes)
+        send('changes', { changes })
+        return {
+          content: `Pokazano zmian: ${changes.length}. Czekają na zatwierdzenie osoby — plan jeszcze się nie zmienił.`,
+        }
+      }
+      const id = (input as { id?: unknown })?.id
+      if (
+        name !== 'read_attachment' ||
+        typeof id !== 'string' ||
+        !attachmentInDoc(doc, id.replace(/^att:/, ''))
+      )
+        return { content: 'nie ma takiego pliku w tym wyjeździe', isError: true }
+      const file = await attachmentBlock(id.replace(/^att:/, ''), tripId)
+      if ('error' in file) return { content: file.error, isError: true }
+      send('status', { text: `czytam ${file.name}…` })
+      return { content: [file.block] }
+    }
+
     try {
       // Pogoda i dojazdy dopiero tutaj: strumień już idzie, więc czekanie na Open-Meteo widać jako
       // stan, a nie jako ciszę przed odpowiedzią. W treść pytania, nie w prompt systemowy (cache).
@@ -340,14 +395,10 @@ export async function POST(request: Request) {
       facts = await dayFacts(trip as NonNullable<typeof trip>, readCards(doc), today).catch(
         () => '',
       )
-      if (facts) {
-        const first = turn[0] as Param & { content: { type: 'text'; text: string }[] }
-        first.content = [{ type: 'text', text: `${prompt}\n\n${facts}` }]
-      }
       // Wejście rundy szacujemy z długości tekstu (ok. 3 znaki na token po polsku, z zapasem), a po
       // każdej rundzie z tego, co policzyło API, plus miejsce na wynik narzędzia (np. PDF biletu).
       // Stałe 30 tys. tokenów nie wystarczało przy długiej historii i odczytanych plikach.
-      let inputEstimate = Math.ceil(
+      const inputEstimate = Math.ceil(
         (CHAT_INSTRUCTIONS.length +
           context.length +
           JSON.stringify(history).length +
@@ -355,192 +406,37 @@ export async function POST(request: Request) {
           facts.length) /
           3,
       )
-      for (let round = 0; round < MAX_ROUNDS; round++) {
-        // Długie pytanie (kilka rund z wyszukiwaniem) nie przekracza limitu po cichu: każda runda
-        // tylko, gdy w limicie mieści się jej najgorszy koszt.
-        const worst = {
-          ...WORST_CASE.chatRound,
-          input_tokens: Math.max(WORST_CASE.chatRound.input_tokens, inputEstimate),
-        }
-        if (!(await budgetAllows(worst))) {
-          const note = '\n\n_(limit AI na ten miesiąc się skończył — przerwano)_'
-          answer += note
-          send('text', { delta: note })
-          break
-        }
-        const s = anthropic().beta.messages.stream(
-          {
-            model: AI_MODEL,
-            max_tokens: 16000,
-            ...fallback(),
-            // Zwykłe pytania o plan nie potrzebują głębokiego rozumowania (low to też niższy
-            // koszt), ale „ułóż dzień” i „plan B” to zadania wielokrokowe: kolejność, dojazdy,
-            // godziny otwarcia, brak kolizji. Tam dajemy medium — takie pytania są rzadkie.
-            output_config: { effort: planning ? 'medium' : 'low' },
-            // Cache także historii: kolejne rundy tego pytania i następne pytania czytają ją z cache.
-            cache_control: { type: 'ephemeral' },
-            system: [
-              { type: 'text', text: CHAT_INSTRUCTIONS },
-              { type: 'text', text: context, cache_control: { type: 'ephemeral' } },
-            ],
-            tools: [...CHAT_TOOLS],
-            messages: [
-              ...(history.map((h) => ({ role: h.role, content: h.content })) as Param[]),
-              ...turn,
-            ],
-          },
-          { signal },
-        )
-        current = s
-        s.on('text', (delta) => {
-          answer += delta
-          send('text', { delta })
-        })
-        const msg = await s.finalMessage()
-        current = undefined
-        await recordUsage({ userId: user.id, kind: 'chat', model: msg.model, usage: msg.usage })
-        inputEstimate =
-          msg.usage.input_tokens +
-          (msg.usage.cache_read_input_tokens ?? 0) +
-          (msg.usage.cache_creation_input_tokens ?? 0) +
-          msg.usage.output_tokens +
-          TOOL_RESULT_TOKENS
-        for (const block of msg.content) {
-          if (block.type === 'web_search_tool_result' && Array.isArray(block.content)) {
-            for (const r of block.content) sources.set(r.url, r.title)
-          }
-        }
-        turn.push({
-          role: 'assistant',
-          content: msg.content as Anthropic.Beta.BetaContentBlockParam[],
-        })
-
-        if (msg.stop_reason === 'pause_turn') continue // długie wyszukiwanie — wznawiamy tę samą turę
-        if (msg.stop_reason === 'refusal') {
-          if (!answer.trim()) {
-            answer = 'Nie mogę pomóc w tej sprawie.'
-            send('text', { delta: answer })
-          }
-          break
-        }
-        if (msg.stop_reason !== 'tool_use') {
-          if (msg.stop_reason === 'max_tokens') {
-            answer += CUT_NOTE
-            send('text', { delta: CUT_NOTE })
-          }
-          break
-        }
-
-        const calls = msg.content.filter(
-          (b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use',
-        )
-        const results: Anthropic.Beta.BetaToolResultBlockParam[] = []
-        for (const call of calls) {
-          if (call.name === 'propose_cards') {
-            const cards = normalizeProposals(call.input, trip as NonNullable<typeof trip>)
-            send('status', { text: 'szukam miejsc na mapie…' })
-            // Kolejno, nie równolegle: Nominatim przyjmuje jedno zapytanie na sekundę.
-            for (const card of cards) {
-              const location = await locate(card.place, card.address)
-              if (location) card.location = location
-              const destination = card.destinationName && (await locate(card.destinationName))
-              if (destination) card.destination = destination
-            }
-            proposed.push(...cards)
-            send('proposal', { cards })
-            results.push({
-              type: 'tool_result',
-              tool_use_id: call.id,
-              content: `Pokazano propozycji: ${cards.length}. Czekają na zatwierdzenie osoby — jeszcze ich nie ma w planie.`,
-            })
-            continue
-          }
-          if (call.name === 'propose_place_check') {
-            const changes = normalizePlaceChecks(call.input, readCards(doc))
-            changed.push(...changes)
-            send('changes', { changes })
-            results.push({
-              type: 'tool_result',
-              tool_use_id: call.id,
-              content: `Pokazano sprawdzonych miejsc: ${changes.length}. Czekają na zatwierdzenie osoby.`,
-            })
-            continue
-          }
-          if (call.name === 'propose_changes') {
-            const changes = normalizeChanges(
-              call.input,
-              readCards(doc),
-              trip as NonNullable<typeof trip>,
-            )
-            const current = readCards(doc)
-            for (const change of changes) {
-              if (!change.place && !change.address) continue
-              // Sam adres (bez nowej nazwy): nazwa zostaje ta z karty, inaczej adres stałby się
-              // nazwą miejsca („Bastion Rybacki” → „Szentháromság tér 5…”).
-              const card = current.find((c) => c.id === change.cardId)
-              const name = change.place ?? (card?.location?.name || card?.title || undefined)
-              const location = await locate(name, change.address)
-              if (location) change.location = location
-            }
-            changed.push(...changes)
-            send('changes', { changes })
-            results.push({
-              type: 'tool_result',
-              tool_use_id: call.id,
-              content: `Pokazano zmian: ${changes.length}. Czekają na zatwierdzenie osoby — plan jeszcze się nie zmienił.`,
-            })
-            continue
-          }
-          const id = (call.input as { id?: unknown })?.id
-          if (
-            call.name !== 'read_attachment' ||
-            typeof id !== 'string' ||
-            !attachmentInDoc(doc, id.replace(/^att:/, ''))
-          ) {
-            results.push({
-              type: 'tool_result',
-              tool_use_id: call.id,
-              is_error: true,
-              content: 'nie ma takiego pliku w tym wyjeździe',
-            })
-            continue
-          }
-          const file = await attachmentBlock(id.replace(/^att:/, ''), tripId)
-          if ('error' in file) {
-            results.push({
-              type: 'tool_result',
-              tool_use_id: call.id,
-              is_error: true,
-              content: file.error,
-            })
-            continue
-          }
-          send('status', { text: `czytam ${file.name}…` })
-          results.push({ type: 'tool_result', tool_use_id: call.id, content: [file.block] })
-        }
-        turn.push({ role: 'user', content: results })
-        // Ostatnia runda skończyła się na narzędziu: podsumowania już nie będzie.
-        if (round === MAX_ROUNDS - 1) {
-          answer += CUT_NOTE
-          send('text', { delta: CUT_NOTE })
-          break
-        }
-        if (answer && !answer.endsWith('\n')) {
-          answer += '\n\n'
-          send('text', { delta: '\n\n' })
-        }
-      }
+      const result = await runTurn(
+        {
+          kind: 'chat',
+          userId: user.id,
+          model: AI_MODEL,
+          maxTokens: 16000,
+          // Zwykłe pytania o plan nie potrzebują głębokiego rozumowania (low to też niższy
+          // koszt), ale „ułóż dzień” i „plan B” to zadania wielokrokowe: kolejność, dojazdy,
+          // godziny otwarcia, brak kolizji. Tam dajemy medium — takie pytania są rzadkie.
+          effort: planning ? 'medium' : 'low',
+          system: [{ text: CHAT_INSTRUCTIONS }, { text: context, cache: true }],
+          // Cache także historii: kolejne rundy tego pytania i następne pytania czytają ją z cache.
+          cacheConversation: true,
+          tools: CHAT_TOOLS,
+          history: history.map((h) => ({ role: h.role, content: h.content })) as Param[],
+          message: [{ type: 'text', text: facts ? `${prompt}\n\n${facts}` : prompt }],
+          maxRounds: MAX_ROUNDS,
+          // Długie pytanie (kilka rund z wyszukiwaniem) nie przekracza limitu po cichu: każda
+          // runda tylko, gdy w limicie mieści się jej najgorszy koszt.
+          worstRound: WORST_CASE.chatRound,
+          inputEstimate,
+          toolResultTokens: TOOL_RESULT_TOKENS,
+        },
+        { onText: say, onStatus: (text) => send('status', { text }), onTool: handleTool, signal },
+      )
+      sources = result.sources
+      if (result.stop === 'budget') say('\n\n_(limit AI na ten miesiąc się skończył — przerwano)_')
+      if (result.stop === 'refusal' && !answer.trim()) say('Nie mogę pomóc w tej sprawie.')
+      if (result.stop === 'max_tokens' || result.stop === 'rounds') say(CUT_NOTE)
     } catch (error) {
       failure = error
-      // Przerwana runda też kosztuje: zapisujemy zużycie z tego, co już przyszło.
-      const partial = current?.currentMessage
-      if (partial)
-        await recordUsage({
-          userId: user.id,
-          kind: 'chat',
-          model: partial.model,
-          usage: partial.usage,
-        }).catch(() => {})
       if (!signal.aborted) console.warn('[ai] czat', String(error))
     }
 
@@ -564,7 +460,7 @@ export async function POST(request: Request) {
       const text =
         (answer.trim() || '(brak odpowiedzi)') +
         (failure ? `\n\n_(${errorMessage(failure, stopped)})_` : '')
-      const list = [...sources].map(([url, title]) => ({ url, title })).slice(0, 8)
+      const list = sources.slice(0, 8)
       const summary = proposalsSummary(proposed, changed)
       const [saved] = await db
         .insert(aiMessages)

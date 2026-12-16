@@ -1,5 +1,4 @@
 import Anthropic from '@anthropic-ai/sdk'
-import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import {
   addDays,
   arrivalFromText,
@@ -10,10 +9,11 @@ import {
   withoutAmounts,
 } from '@planer/core'
 import { z } from 'zod'
-import { budgetAllows, MONTHLY_BUDGET_PLN, recordUsage, WORST_CASE } from '@/lib/ai/budget'
-import { AI_MODEL, aiConfigured, anthropic, fallback } from '@/lib/ai/client'
+import { budgetAllows, MONTHLY_BUDGET_PLN, WORST_CASE } from '@/lib/ai/budget'
+import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 import { attachmentBlock } from '@/lib/ai/files'
 import { IMPORT_INSTRUCTIONS } from '@/lib/ai/prompts'
+import { runTurn, type TurnResult } from '@/lib/ai/runner'
 import { nowInTrip } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
 import { resolvePlace } from '@/lib/maps-resolve'
@@ -82,47 +82,36 @@ export async function POST(request: Request) {
   const file = await attachmentBlock(attachmentId, tripId)
   if ('error' in file) return Response.json({ error: file.error }, { status: 422 })
 
-  // Strumień zamiast parse: po przekroczeniu czasu zostaje usage z tego, co już przyszło, i trafia
-  // do limitu (przerwane wywołanie też kosztuje, a kolejka w telefonie ponawia do 3 razy).
-  const stream = anthropic().beta.messages.stream(
-    {
-      model: AI_MODEL,
-      max_tokens: 16000,
-      ...fallback(),
-      output_config: { effort: 'medium', format: betaZodOutputFormat(Extracted) },
-      system: IMPORT_INSTRUCTIONS,
-      messages: [
-        {
-          role: 'user',
-          content: [
-            file.block,
-            {
-              type: 'text',
-              text: `Wyjazd: ${trip.title} (${formatDateSpan(trip.startDate, trip.endDate)}), waluty: PLN${
-                trip.currencies.length ? `, ${trip.currencies.join(', ')}` : ''
-              }. Teraz: ${nowInTrip(trip.timezone)}. Plik: ${file.name}. Zamień ten dokument na kartę planu.`,
-            },
-          ],
-        },
-      ],
-    },
-    // Bez ponowień w SDK (każde kosztuje, a kolejka w telefonie i tak ponawia) i z limitem
-    // krótszym niż 100 s Cloudflare, żeby telefon dostał odpowiedź, a nie zerwane połączenie.
-    { maxRetries: 0, signal: AbortSignal.timeout(90_000) },
-  )
-  let response: Awaited<ReturnType<typeof stream.finalMessage>>
+  let result: TurnResult<z.infer<typeof Extracted>>
   try {
-    response = await stream.finalMessage()
+    result = await runTurn(
+      {
+        kind: 'import',
+        userId: user.id,
+        model: AI_MODEL,
+        effort: 'medium',
+        maxTokens: 16000,
+        system: [{ text: IMPORT_INSTRUCTIONS }],
+        message: [
+          file.block,
+          {
+            type: 'text',
+            text: `Wyjazd: ${trip.title} (${formatDateSpan(trip.startDate, trip.endDate)}), waluty: PLN${
+              trip.currencies.length ? `, ${trip.currencies.join(', ')}` : ''
+            }. Teraz: ${nowInTrip(trip.timezone)}. Plik: ${file.name}. Zamień ten dokument na kartę planu.`,
+          },
+        ],
+        output: Extracted,
+        // Bez ponowień w SDK (każde kosztuje, a kolejka w telefonie i tak ponawia) i z limitem
+        // krótszym niż 100 s Cloudflare, żeby telefon dostał odpowiedź, a nie zerwane połączenie.
+        // Przerwane wywołanie też kosztuje — zużycie z tego, co przyszło, zapisuje wejście do AI.
+        maxRetries: 0,
+        timeoutMs: 90_000,
+      },
+      {},
+    )
   } catch (error) {
     console.warn('[ai] import', String(error))
-    const partial = stream.currentMessage
-    if (partial)
-      await recordUsage({
-        userId: user.id,
-        kind: 'import',
-        model: partial.model,
-        usage: partial.usage,
-      }).catch(() => {})
     // Błąd trwały (plik za duży, za dużo stron, nieczytelny PDF): ponawianie nic nie da.
     if (
       error instanceof Anthropic.BadRequestError ||
@@ -134,14 +123,8 @@ export async function POST(request: Request) {
       )
     return Response.json({ error: 'AI nie odczytało pliku — spróbuj ponownie' }, { status: 502 })
   }
-  await recordUsage({
-    userId: user.id,
-    kind: 'import',
-    model: response.model,
-    usage: response.usage,
-  })
-  const out = response.parsed_output as z.infer<typeof Extracted> | null
-  if (response.stop_reason === 'refusal' || !out) {
+  const out = result.output
+  if (result.stop === 'refusal' || !out) {
     return Response.json({ error: 'AI nie rozpoznało tego dokumentu' }, { status: 422 })
   }
 
