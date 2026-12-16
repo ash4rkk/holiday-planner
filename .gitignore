@@ -13,3 +13,6 @@ next-env.d.ts
 /apps/web/public/sw.js.map
 /apps/web/uploads/
 /apps/web/public/pdf.worker.min.mjs
+.scratch/
+.agents/
+.docs/
