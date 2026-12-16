@@ -57,7 +57,7 @@ Stan zawsze z tekstem albo znakiem (●), nie samym kolorem.
 
 Każdy typ w trzech postaciach: pasek z lewej (`bar`), kafelek ikony (15% koloru, `chip`) i tekst — w
 `apps/web/components/card/type-style.ts`; pinezki mapy i strona dla rodziny mają ten sam podział
-(`TYPE_VAR`). `lavender` jest wolna (dziś: ramki na Tablicy, tramwaj na mapie).
+(`TYPE_VAR`). `lavender` jest wolna (dziś używa jej tylko tramwaj na mapie).
 
 Kolor typu nie znaczy nic poza typem: linki nie są morskie, kwoty nie są pomarańczowe.
 

@@ -11,6 +11,7 @@ import {
   groupCardsByDay,
   moveCardToDay,
   moveToIdeas,
+  outsideTrip,
   purgeTrash,
   readCards,
   restoreCard,
@@ -132,6 +133,33 @@ describe('groupCardsByDay', () => {
     expect(g.ideas.map((c) => c.id)).toEqual([framed])
     expect(g.days[0]?.cards.map((c) => c.id)).toEqual([dated])
     expect(isIdea(readCards(doc).find((c) => c.id === framed) as CardSnapshot)).toBe(true)
+  })
+})
+
+describe('outsideTrip', () => {
+  const start = '2027-07-14'
+  const end = '2027-07-16'
+
+  it('dni wyjazdu, także pierwszy i ostatni, nie są poza wyjazdem', () => {
+    expect(outsideTrip('2027-07-14', start, end)).toBe(false)
+    expect(outsideTrip('2027-07-15', start, end)).toBe(false)
+    expect(outsideTrip('2027-07-16', start, end)).toBe(false)
+  })
+
+  it('dzień przed i po wyjeździe jest poza wyjazdem', () => {
+    expect(outsideTrip('2027-07-13', start, end)).toBe(true)
+    expect(outsideTrip('2027-07-17', start, end)).toBe(true)
+  })
+
+  it('wyjazd bez dat: żaden dzień nie jest poza wyjazdem', () => {
+    expect(outsideTrip('2027-07-14', null, null)).toBe(false)
+    expect(outsideTrip('2027-07-14', undefined, '2027-07-16')).toBe(false)
+  })
+
+  it('sama data początku: wyjazd to jeden dzień', () => {
+    expect(outsideTrip('2027-07-14', start, null)).toBe(false)
+    expect(outsideTrip('2027-07-15', start, null)).toBe(true)
+    expect(outsideTrip('2027-07-13', start)).toBe(true)
   })
 })
 
@@ -307,7 +335,7 @@ describe('pola z dokumentu bez typu (BUGS.md #15)', () => {
 })
 
 describe('wartości spoza Y.Map w mapach dokumentu (BUGS.md #18)', () => {
-  it('zwykły obiekt pod kluczem karty, ramki, strzałki, pliku i pakowania nie wywraca odczytu', async () => {
+  it('zwykły obiekt pod kluczem karty, strzałki, widżetu, pliku i pakowania nie wywraca odczytu', async () => {
     const { readEdges, readWidgets } = await import('./board')
     const { readAttachments } = await import('./attachments')
     const { readPacking } = await import('./packing')
@@ -317,7 +345,6 @@ describe('wartości spoza Y.Map w mapach dokumentu (BUGS.md #18)', () => {
     const ok = createCard(doc, { type: 'sight', date: '2027-07-14' }, new Date(), 'Zamek')
     const bad = { title: 'obiekt zamiast Y.Map' }
     doc.getMap('cards').set('zly', bad)
-    doc.getMap('frames').set('zly', bad)
     doc.getMap('edges').set('zly', bad)
     doc.getMap('widgets').set('packing', bad)
     doc.getMap('attachments').set('zly', bad)

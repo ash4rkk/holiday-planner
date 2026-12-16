@@ -336,7 +336,7 @@ export function dropSlots(
 
 /**
  * Karty z datą w kolumny dni (po godzinie), od lewego górnego rogu obecnych kart z datą.
- * Karty bez daty, ramki i strzałki zostają. Zwraca poprzednie pozycje do jednego „cofnij”.
+ * Karty bez daty i strzałki zostają. Zwraca poprzednie pozycje do jednego „cofnij”.
  */
 export function arrangeByDays(
   doc: Y.Doc,

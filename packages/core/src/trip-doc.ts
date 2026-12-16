@@ -44,7 +44,7 @@ function daySlot(doc: Y.Doc, date: string, except?: string): { x: number; y: num
 
 /**
  * Przywraca kolejność w kolumnie dnia (przypięte na górze, dalej wg godzin). Zmienia tylko `y` i tylko wtedy, gdy kolejność się
- * rozjechała. Dzień ułożony ręcznie (karty w różnych miejscach albo w ramkach) zostaje bez zmian.
+ * rozjechała. Dzień ułożony ręcznie (karty w różnych miejscach) zostaje bez zmian.
  */
 function tidyDay(doc: Y.Doc, date: string) {
   const day = yMapValues(cardsOf(doc))
@@ -234,7 +234,7 @@ export function restoreCard(doc: Y.Doc, id: string) {
 }
 
 /**
- * Robi zmianę planu (karty, ramki, strzałki) jako jedną transakcję i zwraca jej cofnięcie (pasek „cofnij”). Cofa tylko tę
+ * Robi zmianę planu (karty, strzałki, lista pakowania, załączniki) jako jedną transakcję i zwraca jej cofnięcie (pasek „cofnij”). Cofa tylko tę
  * zmianę, nie zmiany drugiej osoby. `dispose` zwalnia nasłuch, gdy cofnięcia już nie będzie.
  */
 export function undoable(
@@ -566,6 +566,14 @@ export function dayIndexOf(
   const last = end ?? start
   if (date < start || date > last) return undefined
   return dateRange(start, date).length
+}
+
+/**
+ * Dzień poza wyjazdem (ostrzeżenie „● poza datami wyjazdu” na Tablicy i Liście): tylko gdy wyjazd ma
+ * datę początku, a dzień nie ma numeru dnia wyjazdu.
+ */
+export function outsideTrip(date: string, start?: string | null, end?: string | null): boolean {
+  return Boolean(start) && dayIndexOf(date, start, end) === undefined
 }
 
 /** Noc noclegu obejmuje dzień `date`, gdy date ∈ [start, endDate). */

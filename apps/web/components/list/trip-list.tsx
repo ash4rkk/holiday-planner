@@ -21,6 +21,7 @@ import {
   moveToIdeas,
   nextStart,
   openingStale,
+  outsideTrip,
   placeLine,
   restoreCard,
   type Sky,
@@ -348,7 +349,7 @@ export function TripList() {
                           .filter(Boolean)
                           .join(' · ')}
                       </span>
-                      {trip.startDate && !day.dayIndex && (
+                      {outsideTrip(day.date, trip.startDate, trip.endDate) && (
                         <span className="text-xs text-amber">● poza datami wyjazdu</span>
                       )}
                     </div>

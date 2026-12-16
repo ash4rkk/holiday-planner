@@ -269,7 +269,7 @@ export function usePresence<T = Record<string, unknown>>(): (T & { clientId: num
   return states
 }
 
-// Migawki map dokumentu (karty, ramki, strzałki) przeliczane przy zmianie; ta sama referencja
+// Migawki map dokumentu (karty, strzałki, pliki, pakowanie, widżety) przeliczane przy zmianie; ta sama referencja
 // między zmianami, więc useSyncExternalStore nie renderuje bez potrzeby.
 //
 // Ważność migawki wyznacza licznik zmian, który podbija stały obserwator podpięty przy pierwszym

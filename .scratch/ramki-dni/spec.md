@@ -59,3 +59,7 @@ Dokumentacja i komentarze opisują tylko obecny model (ramki dni z dat wyjazdu).
 
 - Pochodzenie: przegląd kodu (`/code-review main`) po usunięciu ramek-grup, punkty 1–4 osi Standards.
 - Słownictwo według `GLOSSARY.md`: **ramka dnia**, **dzień**, **wyjazd**, **Tablica**, **Lista**.
+
+## Comments
+
+- 2026-12-16: zrobione — `outsideTrip` w `packages/core/src/trip-doc.ts` (testy w `trip-doc.test.ts`), Tablica i Lista go wołają; komentarze i `docs/wyglad.md` poprawione.

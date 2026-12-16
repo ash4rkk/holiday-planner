@@ -80,7 +80,7 @@ export function ConfirmDialog({
   )
 }
 
-/** Okno z jednym polem tekstowym (nazwa ramki, adres linku, nazwa szablonu…). */
+/** Okno z jednym polem tekstowym (adres linku, nazwa szablonu…). */
 export function PromptDialog({
   title,
   label,
