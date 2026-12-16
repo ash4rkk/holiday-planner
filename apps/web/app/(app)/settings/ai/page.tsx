@@ -1,6 +1,7 @@
 import { formatAmount } from '@planer/core'
 import { Sparkles } from 'lucide-react'
 import { connection } from 'next/server'
+import { LocalClaudeSettings } from '@/components/ai/local-claude'
 import { SETTINGS_BACK } from '@/components/settings/settings-row'
 import { TopBar } from '@/components/top-bar'
 import { MONTHLY_BUDGET_PLN, spentByKindThisMonth, spentThisMonthPln } from '@/lib/ai/budget'
@@ -71,6 +72,7 @@ export default async function AiSettingsPage() {
           )}
         </div>
       </section>
+      <LocalClaudeSettings />
     </main>
   )
 }

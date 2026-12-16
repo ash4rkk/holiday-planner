@@ -24,7 +24,8 @@ const PUBLIC_EXACT = new Set([
   '/offline',
   '/maplibre-gl-worker.mjs',
 ])
-const PUBLIC_PREFIXES = ['/p/', '/icons/']
+// `/api/ai/local/bridge/`: lokalny Claude (token serwisowy Access + własny sekret, bez osoby).
+const PUBLIC_PREFIXES = ['/p/', '/icons/', '/api/ai/local/bridge/']
 
 /**
  * Ścieżki poza logowaniem: zdrowie dla healthchecku, link dla rodziny, manifest, ikony, strona

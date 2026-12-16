@@ -31,6 +31,7 @@ describe('isPublicPath', () => {
       '/manifest.webmanifest',
       '/icons/192.png',
       '/offline',
+      '/api/ai/local/bridge/next',
     ])
       expect(isPublicPath(p)).toBe(true)
   })
@@ -44,6 +45,8 @@ describe('isPublicPath', () => {
       '/offline-x',
       '/api/health/x',
       '/api/ai/chat',
+      '/api/ai/local',
+      '/api/ai/local/bridge',
     ])
       expect(isPublicPath(p)).toBe(false)
   })

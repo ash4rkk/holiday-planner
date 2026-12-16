@@ -15,7 +15,8 @@
     "test": "pnpm -r test",
     "db:generate": "pnpm --filter @planer/core db:generate",
     "db:migrate": "pnpm --filter @planer/core db:migrate",
-    "db:sample": "pnpm --filter @planer/core db:sample"
+    "db:sample": "pnpm --filter @planer/core db:sample",
+    "local-claude": "pnpm --filter @planer/claude-bridge start"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.4",
