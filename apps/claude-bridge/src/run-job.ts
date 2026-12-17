@@ -8,9 +8,9 @@ import {
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk'
 import { log } from './log'
-import { jobOptions } from './options'
+import { jobOptions, SERVER } from './options'
 import type { Planer } from './planer'
-import type { BridgeErrorKind, BridgeEvent, LocalJob, LocalUsage } from './protocol'
+import type { BridgeErrorKind, BridgeEvent, BridgeReply, LocalJob, LocalUsage } from './protocol'
 import { planerTools } from './tools'
 
 // Jedno zadanie planera w Agent SDK: zdarzenia (tekst, narzędzia, wynik) wracają na serwer w tej
@@ -58,9 +58,9 @@ export async function runJob(job: LocalJob, planer: Planer, abort: AbortControll
 
   // Kolejka wysyłki: zdarzenia idą po kolei; `aborted` w odpowiedzi przerywa zadanie.
   let chain: Promise<unknown> = Promise.resolve()
-  const send = (event: BridgeEvent) => {
+  const send = (event: BridgeEvent): Promise<BridgeReply | undefined> => {
     const next = chain.then(async () => {
-      if (abort.signal.aborted) return
+      if (abort.signal.aborted) return undefined
       const reply = await planer.event(job.id, event)
       if (!reply.ok) abort.abort()
       return reply
@@ -87,14 +87,14 @@ export async function runJob(job: LocalJob, planer: Planer, abort: AbortControll
 
   let toolCount = 0
   const server = createSdkMcpServer({
-    name: 'planer',
+    name: SERVER,
     // Odczyt pliku i geokodowanie propozycji trwają na serwerze — bez krótkiego limitu.
     timeout: 120_000,
     tools: planerTools(job.tools, async (name, input) => {
       flush()
-      const reply = (await send({ type: 'tool', id: `t${++toolCount}`, name, input }).catch(
+      const reply = await send({ type: 'tool', id: `t${++toolCount}`, name, input }).catch(
         () => undefined,
-      )) as Awaited<ReturnType<Planer['event']>> | undefined
+      )
       if (!reply?.ok) return { content: 'przerwano', isError: true }
       return reply.result ?? { content: '' }
     }),

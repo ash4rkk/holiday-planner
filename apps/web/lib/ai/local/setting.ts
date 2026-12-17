@@ -49,10 +49,10 @@ export async function pathFor(
   kind: AiKind,
   viaApi = false,
 ): Promise<AiPath> {
-  const configured = localClaudeConfigured()
-  if (!configured || !profile) return 'api'
+  // Bez sekretu albo bez osoby bazy nie czytamy — `choosePath` i tak dałby API.
+  if (!profile || !localClaudeConfigured()) return 'api'
   return choosePath({
-    configured,
+    configured: true,
     enabled: await localClaudeEnabled(profile),
     connected: localQueue().connected(),
     kind,

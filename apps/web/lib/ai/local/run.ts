@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { UsageEntry } from '../budget'
 import type { ToolResult, TurnHooks, TurnResult, TurnSpec } from '../runner'
-import type { BridgeToolResult, LocalTool, PromptBlock } from './protocol'
+import type { BridgeToolResult, LocalTool } from './protocol'
 import type { LocalQueue } from './queue'
-import { localPrompt } from './transcript'
+import { localPrompt, promptBlock } from './transcript'
 
 // Droga `local` wspólnego wejścia do AI: tura idzie jako zadanie do kolejki lokalnego Claude,
 // a zdarzenia pośrednika (tekst, stan, narzędzia) trafiają do tych samych wywołań zwrotnych co
@@ -38,26 +38,7 @@ export function localTools(tools: TurnSpec['tools']): LocalTool[] {
 /** Wynik narzędzia (blok `tool_result` z Messages API) → wynik dla pośrednika (tekst, zdjęcie, PDF). */
 export function bridgeResult(result: ToolResult): BridgeToolResult {
   const content =
-    typeof result.content === 'string'
-      ? result.content
-      : result.content.flatMap((block): PromptBlock[] => {
-          if (block.type === 'text') return [{ type: 'text', text: block.text }]
-          if (block.type === 'image' && block.source.type === 'base64')
-            return [{ type: 'image', source: { ...block.source } }]
-          if (
-            block.type === 'document' &&
-            block.source.type === 'base64' &&
-            block.source.media_type === 'application/pdf'
-          )
-            return [
-              {
-                type: 'document',
-                source: { type: 'base64', media_type: 'application/pdf', data: block.source.data },
-                ...(block.title && { title: block.title }),
-              },
-            ]
-          return []
-        })
+    typeof result.content === 'string' ? result.content : result.content.flatMap(promptBlock)
   return { content, ...(result.isError && { isError: true }) }
 }
 
