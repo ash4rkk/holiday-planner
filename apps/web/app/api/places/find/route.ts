@@ -47,7 +47,10 @@ export async function POST(request: Request) {
       source: 'google',
       ...(google.address && { address: google.address }),
     } satisfies FoundPlace)
-  const query = await originalPlaceQuery({ name, address, near }, user.id)
+  const { query } = await originalPlaceQuery(
+    { name, address, near },
+    { userId: user.id, profile: user.name },
+  )
   const at = query ? await geocode(query).catch(() => undefined) : undefined
   if (!query || !at) return Response.json({})
   return Response.json({ ...at, label: query, source: 'ai' } satisfies FoundPlace)

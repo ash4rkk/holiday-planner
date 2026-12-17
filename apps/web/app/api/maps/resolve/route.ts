@@ -21,6 +21,7 @@ export async function POST(request: Request) {
   return Response.json(
     await resolvePlace(shared, {
       userId: user.id,
+      profile: user.name,
       ...(trip && { near: tripArea(trip), nearAt: await tripPlace(trip) }),
     }),
   )

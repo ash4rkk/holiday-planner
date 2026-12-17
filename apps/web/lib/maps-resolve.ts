@@ -8,7 +8,7 @@ import {
   parseShared,
   unwrapConsentUrl,
 } from '@planer/core'
-import { originalPlaceQuery } from '@/lib/ai/place-name'
+import { originalPlaceQuery, type PlaceAsker } from '@/lib/ai/place-name'
 import { findGooglePlace } from '@/lib/google-places'
 import { redirectTarget } from '@/lib/safe-fetch'
 
@@ -20,6 +20,8 @@ export type ResolvedPlace = {
   mapsUrl?: string
   /** Inny (nie-mapowy) link z udostępnienia — podgląd Open Graph w etapie 5. */
   otherUrl?: string
+  /** Bez pinezki, bo nazwę miejsca miał ustalić lokalny Claude, a był niepołączony. */
+  noPin?: 'local-unavailable'
 }
 
 const USER_AGENT = 'Planer/1.0 (+https://planer.wiergowsky.com)'
@@ -89,8 +91,8 @@ export async function geocode(query: string): Promise<LatLng | undefined> {
   return undefined
 }
 
-/** Kontekst wyjazdu dla rozwijania udostępnień: kto pyta (koszt AI) i gdzie jest wyjazd. */
-export type PlaceContext = { userId: string | null; near?: string; nearAt?: LatLng }
+/** Kontekst wyjazdu dla rozwijania udostępnień: kto pyta (koszt AI, droga AI) i gdzie jest wyjazd. */
+export type PlaceContext = PlaceAsker & { near?: string; nearAt?: LatLng }
 
 /**
  * Udostępnienie z Google Maps → nazwa, adres, współrzędne. Błędy sieci nie przerywają — zostaje to,
@@ -139,12 +141,11 @@ export async function resolvePlace(
       console.warn('[maps] geokodowanie nie powiodło się', String(error))
     }
   }
+  let noPin: ResolvedPlace['noPin']
   if (!coords && context && name && shared.mapsUrl) {
-    const original = await originalPlaceQuery(
-      { name, address: hint, near: context.near },
-      context.userId,
-    )
-    if (original) coords = await geocode(original).catch(() => undefined)
+    const original = await originalPlaceQuery({ name, address: hint, near: context.near }, context)
+    if (original.query) coords = await geocode(original.query).catch(() => undefined)
+    noPin = original.skipped
   }
   return {
     name: name || shared.address || 'miejsce',
@@ -152,5 +153,6 @@ export async function resolvePlace(
     ...coords,
     mapsUrl: shared.mapsUrl,
     otherUrl: shared.otherUrl,
+    ...(noPin && { noPin }),
   }
 }
