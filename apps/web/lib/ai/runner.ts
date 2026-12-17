@@ -5,6 +5,8 @@ import type { UsageLike } from '@planer/core'
 import type { z } from 'zod'
 import { budgetAllows, recordUsage } from '@/lib/ai/budget'
 import { anthropic, fallback } from '@/lib/ai/client'
+import { localQueue } from '@/lib/ai/local/queue'
+import { runLocalTurn } from '@/lib/ai/local/run'
 
 // Wspólne wejście do AI: czat, import i nazwy miejsc wykonują tu jedną turę. Droga `api` to pętla
 // rund Messages API (limit przed każdą rundą, `pause_turn`, odmowa, ucięcie, cache, zużycie).
@@ -29,6 +31,8 @@ export type StopReason = 'end' | 'refusal' | 'max_tokens' | 'budget' | 'rounds'
 
 export type TurnSpec<Out = unknown> = {
   kind: AiKind
+  /** Którą drogą (wybór w `pathFor`); bez — API. */
+  via?: AiSource
   /** Kto pyta (koszt AI); `null` — wywołanie bez osoby. */
   userId: string | null
   model: string
@@ -199,5 +203,7 @@ export async function runTurn<Out>(
   spec: TurnSpec<Out>,
   hooks: TurnHooks = {},
 ): Promise<TurnResult<Out>> {
+  if (spec.via === 'local')
+    return runLocalTurn(spec, hooks, { queue: localQueue(), record: recordUsage })
   return runApiTurn(spec, hooks)
 }

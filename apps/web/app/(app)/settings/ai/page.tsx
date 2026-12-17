@@ -4,7 +4,12 @@ import { connection } from 'next/server'
 import { LocalClaudeSettings } from '@/components/ai/local-claude'
 import { SETTINGS_BACK } from '@/components/settings/settings-row'
 import { TopBar } from '@/components/top-bar'
-import { MONTHLY_BUDGET_PLN, spentByKindThisMonth, spentThisMonthPln } from '@/lib/ai/budget'
+import {
+  localAnswersThisMonth,
+  MONTHLY_BUDGET_PLN,
+  spentByKindThisMonth,
+  spentThisMonthPln,
+} from '@/lib/ai/budget'
 import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 
 // Ustawienia czytają bazę przy każdym wejściu — wejście może chwilę poczekać (bez szkieletu).
@@ -18,9 +23,10 @@ const KIND_LABELS: Record<string, string> = {
 
 export default async function AiSettingsPage() {
   await connection()
-  const [spent, byKind] = await Promise.all([
+  const [spent, byKind, localAnswers] = await Promise.all([
     spentThisMonthPln().catch(() => 0),
     spentByKindThisMonth().catch(() => []),
+    localAnswersThisMonth().catch(() => undefined),
   ])
   const cacheRead = byKind.reduce((sum, k) => sum + k.cacheRead, 0)
   return (
@@ -72,7 +78,7 @@ export default async function AiSettingsPage() {
           )}
         </div>
       </section>
-      <LocalClaudeSettings />
+      <LocalClaudeSettings answers={localAnswers} />
     </main>
   )
 }

@@ -21,9 +21,11 @@ import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 import { conversationTitle } from '@/lib/ai/conversation-title'
 import { dayFacts } from '@/lib/ai/day-facts'
 import { attachmentBlock } from '@/lib/ai/files'
+import { LocalError } from '@/lib/ai/local/queue'
+import { pathFor } from '@/lib/ai/local/setting'
 import { isPlanningQuestion } from '@/lib/ai/planning'
 import { CHAT_INSTRUCTIONS } from '@/lib/ai/prompts'
-import { type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
+import { type AiSource, type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
 import { CHAT_TOOLS } from '@/lib/ai/tools'
 import { attachmentInDoc, loadTripDoc, nowInTrip, tripContextFor } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
@@ -117,6 +119,7 @@ export async function GET(request: Request) {
           proposals: aiMessages.proposals,
           changes: aiMessages.changes,
           decisions: aiMessages.decisions,
+          source: aiMessages.source,
           createdAt: aiMessages.createdAt,
           author: users.name,
         })
@@ -163,9 +166,19 @@ export async function PATCH(request: Request) {
   return Response.json({ ok: true })
 }
 
-/** Komunikat dla osoby zamiast surowego błędu API. */
+const LOCAL_ERRORS: Record<LocalError['kind'], string> = {
+  unavailable: 'lokalny Claude niepołączony',
+  disconnected: 'lokalny Claude się rozłączył',
+  aborted: 'przerwano',
+  limit: 'lokalny Claude: wyczerpany limit subskrypcji',
+  auth: 'lokalny Claude: trzeba zalogować się na komputerze (claude login)',
+  other: 'lokalny Claude nie odpowiedział — spróbuj ponownie',
+}
+
+/** Komunikat dla osoby zamiast surowego błędu API albo pośrednika. */
 function errorMessage(error: unknown, stopped: boolean): string {
   if (stopped) return 'przerwano'
+  if (error instanceof LocalError) return LOCAL_ERRORS[error.kind]
   if (error instanceof Anthropic.RateLimitError)
     return 'AI ma teraz za dużo pytań — spróbuj za chwilę'
   if (error instanceof Anthropic.APIConnectionError)
@@ -192,9 +205,14 @@ export async function POST(request: Request) {
   if (!trip) return Response.json({ error: 'nie ma takiego wyjazdu' }, { status: 404 })
   // Szukanie w całej treści, nie tylko na początku: „możesz mi ułożyć…” też jest planowaniem.
   const planning = isPlanningQuestion(message)
-  if (!aiConfigured())
+  // Droga osoby: przy włączonym lokalnym Claude bez połączenia nic nie idzie po cichu przez API.
+  const path = await pathFor(user.name, 'chat')
+  if (path === 'unavailable')
+    return Response.json({ error: LOCAL_ERRORS.unavailable, local: true }, { status: 503 })
+  const via: AiSource = path
+  if (via === 'api' && !aiConfigured())
     return Response.json({ error: 'AI nie jest skonfigurowane na serwerze' }, { status: 503 })
-  if (!(await budgetAllows(WORST_CASE.chatRound))) {
+  if (via === 'api' && !(await budgetAllows(WORST_CASE.chatRound))) {
     return Response.json(
       { error: `limit AI na ten miesiąc (${MONTHLY_BUDGET_PLN} zł) wyczerpany` },
       { status: 402 },
@@ -409,6 +427,7 @@ export async function POST(request: Request) {
       const result = await runTurn(
         {
           kind: 'chat',
+          via,
           userId: user.id,
           model: AI_MODEL,
           maxTokens: 16000,
@@ -474,6 +493,7 @@ export async function POST(request: Request) {
           sources: list,
           proposals: proposed,
           changes: changed,
+          source: via,
           createdAt: new Date(),
         })
         .returning({ id: aiMessages.id })
@@ -495,6 +515,7 @@ export async function POST(request: Request) {
         id: saved?.id,
         questionId,
         sources: list,
+        source: via,
         stopped,
         budget: { spent: await spentThisMonthPln(), limit: MONTHLY_BUDGET_PLN },
       })

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { costUsd, parseBudgetPln } from './ai-cost'
+import { costUsd, parseBudgetPln, sourceCostUsd } from './ai-cost'
 
 const usage = (input: number, output: number) => ({ input_tokens: input, output_tokens: output })
 
@@ -65,5 +65,15 @@ describe('parseBudgetPln', () => {
     expect(parseBudgetPln('20zł', 20)).toBe(20)
     expect(parseBudgetPln('-5', 20)).toBe(20)
     expect(parseBudgetPln('Infinity', 20)).toBe(20)
+  })
+})
+
+describe('sourceCostUsd', () => {
+  const u = { input_tokens: 1_000_000, output_tokens: 1_000_000 }
+  it('API liczy jak costUsd', () => {
+    expect(sourceCostUsd('api', 'claude-opus-5-5', u)).toBe(24)
+  })
+  it('lokalny Claude (subskrypcja) kosztuje 0, choć ma tokeny', () => {
+    expect(sourceCostUsd('local', 'claude-opus-5-5', u)).toBe(0)
   })
 })

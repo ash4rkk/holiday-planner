@@ -38,6 +38,7 @@ import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
 import { useWide } from '@/lib/use-wide'
 import { useCards, useTrip } from '@/lib/yjs/trip-doc'
+import { LocalClaudeToggle, useLocalClaude } from './local-claude'
 import { AiMarkdown } from './markdown'
 
 type Msg = {
@@ -51,6 +52,8 @@ type Msg = {
   proposals?: CardProposal[]
   changes?: CardChange[]
   decisions?: Record<string, ProposalDecision>
+  /** Czym przyszła odpowiedź: API albo lokalny Claude (znaczek pod odpowiedzią). */
+  source?: 'api' | 'local'
   createdAt: string
 }
 type Budget = { spent: number; limit: number }
@@ -625,6 +628,8 @@ function ChatPanel({
   // Pytania zadane bez zasięgu: czekają w IndexedDB i lecą same, gdy sieć wróci.
   const [waiting, setWaiting] = useState<ChatQuestion[]>([])
   const [configured, setConfigured] = useState(true)
+  const local = useLocalClaude()
+  const localOn = Boolean(local.state?.configured && local.state.enabled)
   const [budget, setBudget] = useState<Budget>()
   const [pending, setPending] = useState<Pending | null>(null)
   const [input, setInput] = useState('')
@@ -773,6 +778,7 @@ function ChatPanel({
         setInput(question)
         setError({ text: b.error ?? 'AI nie odpowiedziało' })
         if (res.status === 409) void refresh()
+        if (b.local) void local.refresh()
         return
       }
       // Odpowiedź w formacie SSE: event: text|status|proposal|changes|done|error.
@@ -806,7 +812,13 @@ function ChatPanel({
             setMessages((all) =>
               all.map((m) =>
                 m.id === answerId
-                  ? { ...m, id: data.id ?? m.id, saved: Boolean(data.id), sources: data.sources }
+                  ? {
+                      ...m,
+                      id: data.id ?? m.id,
+                      saved: Boolean(data.id),
+                      sources: data.sources,
+                      source: data.source,
+                    }
                   : m.id === askId
                     ? { ...m, id: data.questionId ?? m.id, saved: Boolean(data.questionId) }
                     : m,
@@ -924,7 +936,8 @@ function ChatPanel({
   // Limit kończy się po cichu: od 80% mówimy o tym zawczasu, zamiast nagle zamilknąć.
   const budgetLow = Boolean(budget && !overBudget && budget.spent >= budget.limit * 0.8)
   // Offline nie blokuje pola: pytanie wchodzi do kolejki.
-  const blocked = !configured || overBudget
+  // Lokalny Claude nie potrzebuje klucza API i nie liczy się do limitu.
+  const blocked = !localOn && (!configured || overBudget)
   const today = todayLocal()
   const suggestions = useMemo(() => chatSuggestions(trip, cards, today), [trip, cards, today])
   const exists = (id: string) => cards.some((c) => c.id === id && !c.deletedAt)
@@ -1091,6 +1104,11 @@ function ChatPanel({
                           ))}
                         </ul>
                       )}
+                      {m.saved && (m.source === 'local' || local.state?.configured) && (
+                        <p className="mt-1 text-2xs text-subtle">
+                          {m.source === 'local' ? 'lokalny Claude' : 'API'}
+                        </p>
+                      )}
                     </div>
                   )}
                 </Fragment>
@@ -1137,7 +1155,7 @@ function ChatPanel({
                 )}
               </p>
             )}
-            {!configured && (
+            {!configured && !localOn && (
               <p className="text-xs text-muted">
                 ● AI nie jest skonfigurowane na serwerze (klucz API)
               </p>
@@ -1147,6 +1165,15 @@ function ChatPanel({
             </p>
           </div>
 
+          {local.state?.configured && (
+            <div className="border-t border-line px-3">
+              <LocalClaudeToggle
+                state={local.state}
+                onChange={(on) => void local.setEnabled(on)}
+                compact
+              />
+            </div>
+          )}
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -1168,7 +1195,7 @@ function ChatPanel({
               maxLength={4000}
               aria-label="pytanie do AI"
               placeholder={
-                overBudget
+                overBudget && !localOn
                   ? 'limit AI na ten miesiąc wyczerpany'
                   : offline
                     ? 'bez zasięgu — wyślę, gdy wróci'

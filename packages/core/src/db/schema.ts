@@ -212,6 +212,8 @@ export const aiMessages = pgTable(
     changes: jsonb('changes').$type<CardChange[]>().notNull().default([]),
     // Decyzje osób przy propozycjach i zmianach (`p0` = karta 0, `c1` = zmiana 1), wspólne dla obu.
     decisions: jsonb('decisions').$type<Record<string, ProposalDecision>>().notNull().default({}),
+    // Czym przyszła odpowiedź: API albo lokalny Claude (znaczek w czacie).
+    source: text('source').$type<'api' | 'local'>().notNull().default('api'),
     // Dawna „nowa rozmowa” (przed historią rozmów); już nieużywane, rozmowy są w `ai_conversations`.
     archived: boolean('archived').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -234,6 +236,8 @@ export const aiUsage = pgTable('ai_usage', {
   cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
   webSearches: integer('web_searches').notNull().default(0),
   costPln: real('cost_pln').notNull(),
+  // `local` — lokalny Claude (subskrypcja, koszt 0); limit miesięczny liczy tylko `api`.
+  source: text('source').$type<'api' | 'local'>().notNull().default('api'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

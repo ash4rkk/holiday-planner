@@ -85,3 +85,11 @@ export function parseBudgetPln(raw: string | undefined, fallback: number): numbe
   const value = Number(text)
   return Number.isFinite(value) && value >= 0 ? value : fallback
 }
+
+/** Skąd odpowiedź AI: płatne API albo lokalny Claude (subskrypcja na komputerze osoby). */
+export type AiUsageSource = 'api' | 'local'
+
+/** Koszt w USD według źródła: lokalny Claude idzie z subskrypcji, więc nic nie kosztuje. */
+export function sourceCostUsd(source: AiUsageSource, model: string, u: UsageLike): number {
+  return source === 'local' ? 0 : costUsd(model, u)
+}

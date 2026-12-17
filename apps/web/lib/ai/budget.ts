@@ -1,6 +1,12 @@
 import 'server-only'
-import { costUsd, parseBudgetPln, type UsageLike } from '@planer/core'
-import { aiUsage, and, getDb, gte, sql } from '@planer/core/db'
+import {
+  type AiUsageSource,
+  costUsd,
+  parseBudgetPln,
+  sourceCostUsd,
+  type UsageLike,
+} from '@planer/core'
+import { aiUsage, and, eq, getDb, gte, sql } from '@planer/core/db'
 import { getRates } from '@planer/core/fx'
 import { AI_MODEL } from '@/lib/ai/client'
 
@@ -47,13 +53,25 @@ const monthStart = () =>
     Temporal.Now.zonedDateTimeISO('Europe/Warsaw').with({ day: 1 }).startOfDay().epochMilliseconds,
   )
 
+// Limit i koszty liczą tylko płatne API; lokalny Claude ma osobny licznik.
+const thisMonthApi = () => and(gte(aiUsage.createdAt, monthStart()), eq(aiUsage.source, 'api'))
+
 /** Wydatki AI w bieżącym miesiącu (zł). */
 export async function spentThisMonthPln(): Promise<number> {
   const [row] = await getDb()
     .select({ total: sql<number>`coalesce(sum(${aiUsage.costPln}), 0)` })
     .from(aiUsage)
-    .where(and(gte(aiUsage.createdAt, monthStart())))
+    .where(thisMonthApi())
   return Number(row?.total ?? 0)
+}
+
+/** Ile odpowiedzi (wywołań) lokalnego Claude w tym miesiącu — poza limitem. */
+export async function localAnswersThisMonth(): Promise<number> {
+  const [row] = await getDb()
+    .select({ n: sql<number>`count(*)::int` })
+    .from(aiUsage)
+    .where(and(gte(aiUsage.createdAt, monthStart()), eq(aiUsage.source, 'local')))
+  return Number(row?.n ?? 0)
 }
 
 /** Wydatki miesiąca po rodzaju wywołania — bez tego nie wiadomo, co zjada limit. */
@@ -68,7 +86,7 @@ export async function spentByKindThisMonth(): Promise<
       cacheRead: sql<number>`coalesce(sum(${aiUsage.cacheReadTokens}), 0)::bigint`,
     })
     .from(aiUsage)
-    .where(gte(aiUsage.createdAt, monthStart()))
+    .where(thisMonthApi())
     .groupBy(aiUsage.kind)
   return rows
     .map((r) => ({
@@ -96,8 +114,12 @@ export async function recordUsage(entry: {
   kind: 'chat' | 'import' | 'place'
   model: string
   usage: UsageLike
+  /** Bez — API. Lokalny Claude zapisuje się z kosztem 0. */
+  source?: AiUsageSource
 }) {
-  const pln = costUsd(entry.model, entry.usage) * (await usdPln())
+  const source = entry.source ?? 'api'
+  const usd = sourceCostUsd(source, entry.model, entry.usage)
+  const pln = usd === 0 ? 0 : usd * (await usdPln())
   await getDb()
     .insert(aiUsage)
     .values({
@@ -110,6 +132,7 @@ export async function recordUsage(entry: {
       cacheWriteTokens: entry.usage.cache_creation_input_tokens ?? 0,
       webSearches: entry.usage.server_tool_use?.web_search_requests ?? 0,
       costPln: pln,
+      source,
     })
   return pln
 }
