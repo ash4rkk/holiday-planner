@@ -1,4 +1,3 @@
-import Anthropic from '@anthropic-ai/sdk'
 import {
   type CardChange,
   type CardLocation,
@@ -16,6 +15,7 @@ import { sendPush } from '@planer/core/push'
 import { getAiPushEnabled } from '@planer/core/settings'
 import { z } from 'zod'
 import { budgetAllows, MONTHLY_BUDGET_PLN, spentThisMonthPln, WORST_CASE } from '@/lib/ai/budget'
+import { answerEnd, chatFailure } from '@/lib/ai/chat-failure'
 import { activeRun, endRun, startRun } from '@/lib/ai/chat-runs'
 import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 import { conversationTitle } from '@/lib/ai/conversation-title'
@@ -48,6 +48,8 @@ const body = z.object({
   message: z.string().trim().min(1).max(4000),
   // Brak = nowa rozmowa (tworzy się przy pierwszym pytaniu, pustych rozmów nie ma).
   conversationId: z.string().uuid().nullish(),
+  // Jednorazowe „ponów przez API” przy włączonym lokalnym Claude (przełącznik zostaje).
+  viaApi: z.boolean().optional(),
 })
 
 /** Rozmowa wyjazdu po id; nie z tego wyjazdu albo usunięta → `undefined`. */
@@ -166,28 +168,6 @@ export async function PATCH(request: Request) {
   return Response.json({ ok: true })
 }
 
-const LOCAL_ERRORS: Record<LocalError['kind'], string> = {
-  unavailable: 'lokalny Claude niepołączony',
-  disconnected: 'lokalny Claude się rozłączył',
-  aborted: 'przerwano',
-  limit: 'lokalny Claude: wyczerpany limit subskrypcji',
-  auth: 'lokalny Claude: trzeba zalogować się na komputerze (claude login)',
-  other: 'lokalny Claude nie odpowiedział — spróbuj ponownie',
-}
-
-/** Komunikat dla osoby zamiast surowego błędu API albo pośrednika. */
-function errorMessage(error: unknown, stopped: boolean): string {
-  if (stopped) return 'przerwano'
-  if (error instanceof LocalError) return LOCAL_ERRORS[error.kind]
-  if (error instanceof Anthropic.RateLimitError)
-    return 'AI ma teraz za dużo pytań — spróbuj za chwilę'
-  if (error instanceof Anthropic.APIConnectionError)
-    return 'brak połączenia z AI — spróbuj ponownie'
-  if (error instanceof Anthropic.APIError && (error.status === 529 || (error.status ?? 0) >= 500))
-    return 'AI jest przeciążone — spróbuj za chwilę'
-  return 'AI nie odpowiedziało — spróbuj ponownie'
-}
-
 /**
  * Pytanie do czatu → odpowiedź strumieniem SSE (event: text | status | proposal | changes | done |
  * error). Pytanie zapisuje się od razu (widzi je druga osoba), odpowiedź po zakończeniu. Odpowiedź
@@ -206,9 +186,11 @@ export async function POST(request: Request) {
   // Szukanie w całej treści, nie tylko na początku: „możesz mi ułożyć…” też jest planowaniem.
   const planning = isPlanningQuestion(message)
   // Droga osoby: przy włączonym lokalnym Claude bez połączenia nic nie idzie po cichu przez API.
-  const path = await pathFor(user.name, 'chat')
-  if (path === 'unavailable')
-    return Response.json({ error: LOCAL_ERRORS.unavailable, local: true }, { status: 503 })
+  const path = await pathFor(user.name, 'chat', parsed.data.viaApi)
+  if (path === 'unavailable') {
+    const { message: error, viaApi } = chatFailure(new LocalError('unavailable'), false)
+    return Response.json({ error, local: true, viaApi }, { status: 503 })
+  }
   const via: AiSource = path
   if (via === 'api' && !aiConfigured())
     return Response.json({ error: 'AI nie jest skonfigurowane na serwerze' }, { status: 503 })
@@ -460,8 +442,14 @@ export async function POST(request: Request) {
     }
 
     const stopped = signal.aborted
+    const end = answerEnd({
+      answer,
+      proposals: proposed.length + changed.length,
+      ...(failure !== undefined && { failure }),
+      stopped,
+    })
     try {
-      if (failure && !answer.trim() && !proposed.length && !changed.length) {
+      if ('error' in end) {
         // Nic nie przyszło: pytanie znika z historii, żeby „ponów” go nie dublowało.
         if (questionId) await db.delete(aiMessages).where(eq(aiMessages.id, questionId))
         // Nowa rozmowa bez żadnej wiadomości nie zostaje w historii.
@@ -473,12 +461,10 @@ export async function POST(request: Request) {
               sql`not exists (select 1 from ${aiMessages} where ${aiMessages.conversationId} = ${conversation})`,
             ),
           )
-        send('error', { message: errorMessage(failure, stopped), retry: !stopped })
+        send('error', { message: end.error.message, retry: !stopped, viaApi: end.error.viaApi })
         return
       }
-      const text =
-        (answer.trim() || '(brak odpowiedzi)') +
-        (failure ? `\n\n_(${errorMessage(failure, stopped)})_` : '')
+      const text = end.save
       const list = sources.slice(0, 8)
       const summary = proposalsSummary(proposed, changed)
       const [saved] = await db
@@ -517,6 +503,8 @@ export async function POST(request: Request) {
         sources: list,
         source: via,
         stopped,
+        // Tekst częściowy zapisany, a lokalny Claude odpadł w trakcie: czat proponuje API.
+        ...(end.failure && { failure: end.failure }),
         budget: { spent: await spentThisMonthPln(), limit: MONTHLY_BUDGET_PLN },
       })
     } catch (error) {
