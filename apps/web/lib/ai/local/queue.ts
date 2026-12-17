@@ -77,11 +77,6 @@ export class LocalQueue {
     return this.waiters.length > 0 || this.now() - this.lastSeen < SEEN_MS
   }
 
-  /** Ile zadań czeka i ile trwa (do dziennika i testów). */
-  counts() {
-    return { queued: this.queued.length, running: this.running.size }
-  }
-
   /** Zadanie dla lokalnego Claude; wynik albo `LocalError`. */
   submit(job: Omit<LocalJob, 'id'>, hooks: JobHooks = {}): Promise<LocalOutcome> {
     return new Promise((resolve, reject) => {
@@ -98,11 +93,6 @@ export class LocalQueue {
         once: true,
       })
       this.queued.push(entry)
-      // Nieodebrane w czasie = pośrednika nie ma (wyłączony między zapytaniami).
-      entry.timer = setTimeout(
-        () => this.finish(entry, new LocalError('disconnected', 'nikt nie odebrał zadania')),
-        PICKUP_MS,
-      )
       this.dispatch()
     })
   }
@@ -117,7 +107,9 @@ export class LocalQueue {
         done = true
         clearTimeout(timer)
         this.waiters = this.waiters.filter((w) => w !== waiter)
-        this.lastSeen = this.now()
+        // Samo wygaśnięcie zapytania nie świadczy, że pośrednik jeszcze jest (mógł zniknąć,
+        // a przerwanie nie doszło przez tunel) — „widziany” liczy się od zapytania.
+        if (job) this.lastSeen = this.now()
         resolve(job)
       }
       const timer = setTimeout(() => waiter(null), waitMs)
@@ -192,6 +184,21 @@ export class LocalQueue {
       this.arm(entry)
       waiter(entry.job)
     }
+    this.armPickup()
+  }
+
+  /**
+   * Zegar odbioru tylko dla zadań, które mogą już trafić do pośrednika (wolne miejsce z
+   * `MAX_RUNNING`). Nieodebrane w czasie = pośrednika nie ma; czekanie na miejsce się nie liczy.
+   */
+  private armPickup() {
+    const free = MAX_RUNNING - this.running.size
+    this.queued.slice(0, Math.max(0, free)).forEach((entry) => {
+      entry.timer ??= setTimeout(
+        () => this.finish(entry, new LocalError('disconnected', 'nikt nie odebrał zadania')),
+        PICKUP_MS,
+      )
+    })
   }
 
   /** Zegar ciszy trwającego zadania od nowa (wstrzymany, gdy serwer obsługuje narzędzie). */
