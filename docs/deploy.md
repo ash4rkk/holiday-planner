@@ -55,6 +55,31 @@ Klucz API z console.anthropic.com → `/srv/planer/.env`: `ANTHROPIC_API_KEY`. O
 tylko `planer-web`; przeglądarka go nie dostaje. Koszt każdego wywołania zapisuje się w `ai_usage`,
 licznik jest w ustawieniach aplikacji.
 
+### 2b″. Lokalny Claude [L] (opcjonalnie)
+
+AI planera z subskrypcji Claude osoby zamiast z API (ADR `docs/adr/0002-lokalny-claude.md`).
+Pośrednik `apps/claude-bridge` chodzi na komputerze, nie na serwerze.
+
+**Włączenie:**
+
+1. `openssl rand -hex 32` → `/srv/planer/.env`: `LOCAL_CLAUDE_SECRET`. Czyta go tylko `planer-web`;
+   po `deploy.sh` w czacie i w `/settings/ai` pojawia się przełącznik „lokalny Claude”.
+2. Token serwisowy Access (krok w Cloudflare, punkt 4.5 niżej) — bez niego pośrednik nie przejdzie
+   przez Access.
+3. Na komputerze (WSL, po `claude login`): `cp apps/claude-bridge/.env.example apps/claude-bridge/.env`,
+   uzupełnij `PLANER_URL`, ten sam `LOCAL_CLAUDE_SECRET` oraz `CF_ACCESS_CLIENT_ID` i
+   `CF_ACCESS_CLIENT_SECRET` z tokenu, potem `pnpm local-claude`. Kropka w czacie robi się zielona
+   w ciągu kilku sekund.
+
+Kolejka zadań jest w pamięci procesu `planer-web`: restart web przerywa trwające odpowiedzi
+lokalnego Claude (czat pokazuje „ponów przez API”), a web musi mieć jedną replikę.
+
+**Wyłączenie:** usuń `LOCAL_CLAUDE_SECRET` z `/srv/planer/.env` i `deploy.sh planer`. Planer działa
+wtedy jak bez tej funkcji: AI tylko przez API, przełącznika nie ma, trasy `/api/ai/local/bridge/*`
+odpowiadają 404. Tak samo przy zmianie zasad Anthropic dotyczących subskrypcji; usunięcie kodu
+opisuje ADR 0002 i nie wymaga migracji. Token serwisowy unieważnij
+w Cloudflare.
+
 ### 2b′. Kalendarze TimeTree w planerze urlopów [L] (opcjonalnie)
 
 `/srv/planer/.env`: `TIMETREE_EMAIL` i `TIMETREE_PASSWORD` (konto TimeTree z e-mailem i hasłem, nie
@@ -124,6 +149,14 @@ docker exec caddy caddy validate --config /etc/caddy/Caddyfile
    `planer.wiergowsky.com/p/*` (strona), `/_next/static/*` (style i skrypty strony — kod aplikacji,
    bez danych) i `/maplibre-gl-worker.mjs` (mapa). Aplikacja i tak pomija weryfikację JWT dla tych
    ścieżek; dane wyjazdu pokazuje tylko pod ważnym, nieunieważnionym tokenem.
+
+5. **Access — lokalny Claude** (tylko przy `LOCAL_CLAUDE_SECRET`; **do zrobienia przez osobę**, jeszcze
+   niezałożone): Access → Service Auth → Create Service Token (nazwa np. `planer-lokalny-claude`) →
+   `CF_ACCESS_CLIENT_ID` i `CF_ACCESS_CLIENT_SECRET` do `apps/claude-bridge/.env` na komputerze (sekret
+   widać tylko raz). Potem osobna aplikacja Self-hosted dla ścieżki
+   `planer.wiergowsky.com/api/ai/local/bridge/*` z jedną polityką **Service Auth** wpuszczającą ten
+   token (bez logowania osób). Aplikacja i tak wymaga na tych ścieżkach nagłówka z sekretem
+   `LOCAL_CLAUDE_SECRET` (porównanie w stałym czasie); token tylko przepuszcza pośrednika przez Access.
 
 Inne kontenery w sieci `edge` mogą sięgnąć do `planer-web` z pominięciem Access, ale bez ważnego JWT
 tej aplikacji dostaną 401. Kto ma dostęp, decyduje polityka Access; `ALLOWED_EMAILS` może to tylko

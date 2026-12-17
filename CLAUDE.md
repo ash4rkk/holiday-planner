@@ -34,6 +34,7 @@ Prywatna PWA dla 2 osób: każdy wyjazd to tablica kart Markdown z miejscami z G
 - Przegląd całej aplikacji (grudzień 2026): sync nie pada od połączenia bez tokenu (`guardUpgrade`, scalone z gałęzi `claude/agitated-merkle-fced65`, testy w `apps/sync`), wydatki wyjazdu tylko z kart w planie (`inPlan`: z dniem albo przypięte, bez pomysłów, wariantów, szkiców importu i pominiętych), „dziś” na serwerze przez `todayIn()` (strefa `HOME_TIMEZONE`, kontenery chodzą w UTC — nie używaj tam `todayLocal()`), skrzynka udostępnień w dwóch krokach (GET → karta o id `inbox-<id>` → POST potwierdza), „czas wyjść” przy dojazdach dłuższych niż okno (zapisany dojazd z `cacheOnly`), bez przypomnień dla szkiców z importu i wariantów.
 - Ekran udostępniania (`components/share/share-screen.tsx`): arkusz od dołu (`useSheet`, portal do `body`) z mapą miejsca rozwiniętego raz (`/api/maps/resolve`, wynik idzie w `place` do `/api/inbox`, więc serwer nie pyta Google drugi raz), chipy wyjazdu i typu karty (`inbox_items.card_type`), po „do pomysłów” 2 s z „cofnij” (`DELETE /api/inbox?clientKey`, 409 gdy już odebrane) i `window.close()` — Android wraca do Map; gdy przeglądarka nie pozwala zamknąć okna, „gotowe · wróć do Map przyciskiem wstecz”.
 - `/trips` jako oś roku (grudzień 2026): `buildTimeline` w `lib/trip-timeline.ts` (testy) składa trwające i nadchodzące wyjazdy z urlopem bez wyjazdu (urlop w czasie wyjazdu to dopisek przy wyjeździe), widok `components/trips/trip-timeline.tsx` (podpisy miesięcy, odliczanie „za N dni” / „za ok. N mies.”, awatary osób urlopu, zatwierdzony z tłem w kolorze osoby, do zatwierdzenia przerywany z pustą kropką), trwający wyjazd `current-node.tsx` (pigułki: wydatki, pogoda, godzina tam, „dziś ›”), „+ wyjazd” przy urlopie otwiera `/trips/new?start=&end=`.
+- Lokalny Claude — gałąź `lokalny-claude` (ADR `docs/adr/0002-lokalny-claude.md`): AI planera z subskrypcji osoby. Pośrednik `apps/claude-bridge` (Agent SDK, `pnpm local-claude` na komputerze) sam pyta serwer o zadania długim zapytaniem (`/api/ai/local/bridge/next`, `event`, `aborted`) i odsyła zdarzenia; prompt, narzędzia i ich wykonanie zostają na serwerze (zmiany dalej są propozycjami). Wspólne wejście do AI `lib/ai/runner.ts` (`runTurn`: droga `api` albo `local`), wybór drogi w `openAi` (`lib/ai/gate.ts`: `pathFor` → czyste `choosePath`, klucz, limit) wspólny dla czatu, importu i nazw miejsc. Kod funkcji w `lib/ai/local/` (kolejka `queue.ts`, max 2 zadania naraz, „połączony” = widziany w ostatnich 40 s) i `app/api/ai/local/`; przełącznik na profil w `app_settings` `local-claude` (akcja `lib/ai/local/actions.ts`, stan z `GET /api/ai/local`). Bez lokalnego Claude nic nie idzie po cichu przez API: czat „ponów przez API”, import czeka w kolejce z „przez API”, nazwa miejsca pominięta („bez pinezki · lokalny Claude niepołączony”, też w „znajdź na mapie”). Źródło w `ai_usage.source` (koszt 0, poza limitem; w `/settings/ai` liczba odpowiedzi czatu), `ai_messages.source` i polu karty `aiSource` (znaczki). Bez `LOCAL_CLAUDE_SECRET` funkcji nie ma. Protokół ma dwie kopie (`apps/web/lib/ai/local/protocol.ts`, `apps/claude-bridge/src/protocol.ts`) — pilnuje ich `protocol.test.ts` pośrednika.
 - Wszystkie etapy z planu są zrobione; dalej: testy na telefonach, poprawki.
 
 ## Stos
@@ -53,6 +54,7 @@ Etap 8: playwright-core + Chromium (PDF), pg_dump 17 w obrazie workera.
 ```
 apps/web        Next.js; proxy.ts (auth), lib/auth/, app/(app)/ (ekrany za logowaniem)
 apps/sync       serwer Hocuspocus: WebSocket /sync, dokument Yjs na wyjazd, zapis do trip_docs
+apps/claude-bridge  lokalny Claude: pośrednik Agent SDK uruchamiany ręcznie na komputerze (nie na serwerze, bez Dockera)
 apps/worker     zadania w tle: przypomnienia push (co 30 s), kursy NBP (co 6 h), nocna kopia bazy i plików
 packages/core   wspólny kod: schemat Drizzle (src/db/schema.ts), migracje (drizzle/), helpery
 ```
@@ -68,6 +70,7 @@ cp .env.example apps/web/.env.local   # raz; Next czyta env tylko z apps/web
 docker compose --profile local up -d postgres   # lokalny Postgres pg-planer na 127.0.0.1:5433
 pnpm dev                 # Next na :3000, logowanie przez AUTH_DEV_EMAIL
 pnpm dev:sync            # serwer sync na :1234 (osobny terminal; NEXT_PUBLIC_SYNC_URL w .env.local)
+pnpm local-claude        # lokalny Claude na komputerze (po `claude login`; env w apps/claude-bridge/.env, wzór .env.example; serwer potrzebuje LOCAL_CLAUDE_SECRET)
 pnpm lint                # biome check; pnpm format naprawia
 pnpm typecheck
 pnpm test
@@ -102,6 +105,7 @@ pnpm db:sample           # przykład „Lizbona (przykład)” z datami od dziś
 - AI: historia czatu wraca do modelu bez bloków rozumowania (zapisujemy tylko tekst tur), więc opis wyjazdu w prompcie systemowym może się zmieniać między pytaniami — nie dodawaj zapisu pełnych bloków odpowiedzi bez przemyślenia „preserved thinking” (edycja historii = 400).
 - AI: zmienne dane (data, godzina, kto pyta, pogoda i czasy dojazdu z `day-facts.ts`) idą w treść pytania, nie do promptu systemowego — inaczej cache promptu nie działa.
 - AI: narzędzia czatu w `lib/ai/tools.ts`, zasady trybu strict pilnuje `tools.test.ts` (wszystkie pola w `required`, najwyżej 16 pól z unią typów we wszystkich narzędziach strict razem — dlatego `propose_changes` strict nie jest). Pełna tura na udawanej odpowiedzi modelu: `lib/ai/turn.test.ts`. Przed wdrożeniem zmian w narzędziach `pnpm --filter @planer/web check:ai` (potrzebny klucz w `apps/web/.env.local`; na razie jest tylko na serwerze).
+- Lokalny Claude: kolejka zadań (`lib/ai/local/queue.ts`) jest w pamięci procesu web, jak rejestr odpowiedzi czatu — web musi mieć jedną replikę, a restart przerywa trwające zadania (pośrednik dostaje „przerwane”, czat „ponów przez API”). Licznik odbioru zadania (30 s) rusza dopiero przy wolnym miejscu z dwóch; samo wygaśnięcie długiego zapytania nie odświeża „widziany”.
 - AI: odpowiedź czatu nie zależy od połączenia przeglądarki (dokańcza się i zapisuje w tle), przerywa ją tylko `/api/ai/chat/stop`. Rejestr trwających odpowiedzi (`lib/ai/chat-runs.ts`) jest w pamięci procesu — przy kilku replikach web trzeba go przenieść do bazy. Do modelu idzie najwyżej 39 ostatnich wiadomości, cięte skokami po 20 (stały początek historii = trafienia w cache); propozycje kart wracają jako krótki opis w treści odpowiedzi (`proposalsSummary`), a decyzje osób są w `ai_messages.decisions`.
 - Treść kart do HTML tylko przez `blocksToHtml` (ucieczka znaków, odrzuca niebezpieczne linki) — nigdy surowego tekstu z dokumentu w `dangerouslySetInnerHTML`.
 - `Temporal` tylko po stronie serwera (`@planer/core/reminders`) — nie importuj go do kodu klienta, przeglądarki go jeszcze nie mają.
@@ -131,7 +135,7 @@ pnpm db:sample           # przykład „Lizbona (przykład)” z datami od dziś
 ## Auth
 
 - `apps/web/proxy.ts` (Next 16: dawny middleware) weryfikuje `Cf-Access-Jwt-Assertion` (lub cookie `CF_Authorization`) przez JWKS zespołu, sprawdza `aud`, `iss` i opcjonalną allowlistę `ALLOWED_EMAILS` (pusta = decyduje polityka Access), potem ustawia `x-user-email` (nagłówek z zewnątrz jest zawsze usuwany, także na ścieżkach publicznych — `isPublicPath`; proxy pomija tylko statyki Next, bo akcję serwera da się wywołać POST-em na dowolny adres).
-- Poza logowaniem: `/api/health`, `/p/*` (link dla rodziny, tylko pod ważnym tokenem), statyki, manifest, ikony, worker mapy.
+- Poza logowaniem: `/api/health`, `/p/*` (link dla rodziny, tylko pod ważnym tokenem), statyki, manifest, ikony, worker mapy, `/api/ai/local/bridge/*` (lokalny Claude: wpuszcza tylko nagłówek `x-local-claude-secret` równy `LOCAL_CLAUDE_SECRET`, porównany w stałym czasie — `bridgeDenied`; bez sekretu na serwerze 404; w Cloudflare przechodzi tylko z tokenem serwisowym Access; nie używa `x-user-email`).
 - `AUTH_DEV_EMAIL` działa tylko przy `NODE_ENV=development`.
 - W kodzie serwerowym: `getCurrentUser()` z `lib/auth/user.ts`.
 
