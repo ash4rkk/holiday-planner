@@ -25,7 +25,8 @@ export type FoundPlace = {
 /**
  * „znajdź na mapie” w karcie bez pinezki: Google Places (zna też nazwy przetłumaczone przez Mapy
  * Google), a bez klucza, po limicie albo bez wyniku — AI podaje nazwę oryginalną, geokoder szuka.
- * Odpowiedź `{}` = nie znaleziono.
+ * Odpowiedź `{}` = nie znaleziono; `{ skipped }` — nazwy nie ustalił lokalny Claude osoby, bo był
+ * niepołączony (nic nie poszło przez API).
  */
 export async function POST(request: Request) {
   const user = await getCurrentUser()
@@ -47,11 +48,11 @@ export async function POST(request: Request) {
       source: 'google',
       ...(google.address && { address: google.address }),
     } satisfies FoundPlace)
-  const { query } = await originalPlaceQuery(
+  const { query, skipped } = await originalPlaceQuery(
     { name, address, near },
     { userId: user.id, profile: user.name },
   )
   const at = query ? await geocode(query).catch(() => undefined) : undefined
-  if (!query || !at) return Response.json({})
+  if (!query || !at) return Response.json(skipped ? { skipped } : {})
   return Response.json({ ...at, label: query, source: 'ai' } satisfies FoundPlace)
 }

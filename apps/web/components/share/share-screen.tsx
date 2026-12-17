@@ -16,14 +16,15 @@ import { TYPE_STYLE } from '@/components/card/type-style'
 import { MiniMap } from '@/components/map/mini-map'
 import { buttonClass, cx, inputClass } from '@/components/ui'
 import { enqueueImport } from '@/lib/ai-import'
+import type { ResolvedPlace } from '@/lib/maps-resolve'
 import { flushOutbox } from '@/lib/outbox'
 import { type OutboxShare, type PendingShare, randomId, shareStore } from '@/lib/share-store'
 import { useSheet } from '@/lib/use-sheet'
 
 type TripOption = { id: string; title: string; startDate: string | null; endDate: string | null }
 type Place = NonNullable<OutboxShare['place']>
-/** Rozwinięte miejsce; `noPin` — nazwy nie ustalił lokalny Claude, bo był niepołączony. */
-type Resolved = Place & { otherUrl?: string; noPin?: 'local-unavailable' }
+/** Rozwinięte miejsce z serwera; `noPin` — nazwy nie ustalił lokalny Claude, bo był niepołączony. */
+type Resolved = ResolvedPlace
 
 /** Do kolejki idzie samo miejsce, bez dopisku dla ekranu. */
 function placeOnly({ noPin: _, ...place }: Resolved): Place {
