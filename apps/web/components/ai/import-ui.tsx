@@ -13,7 +13,7 @@ import {
 import { Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { useLocalClaude } from '@/components/ai/local-claude'
+import { sourceLabel, useLocalClaude } from '@/components/ai/local-claude'
 import { TYPE_STYLE } from '@/components/card/type-style'
 import { Toast } from '@/components/toast-stack'
 import { buttonClass, cx } from '@/components/ui'
@@ -41,14 +41,17 @@ export function ImportRunner() {
   return ready && waitingLocal === trip.id ? <WaitLocalRetry /> : null
 }
 
-/** Kolejka czeka na lokalnego Claude: stan co 15 s, a po połączeniu (albo wyłączeniu) import rusza sam. */
+/**
+ * Kolejka czeka na lokalnego Claude: stan co 15 s, a po połączeniu (albo wyłączeniu) import rusza
+ * sam. Efekt zależy od każdego odczytu stanu, nie od samego „połączony” — gdy import znów wróci
+ * z „czeka”, a kropka dalej jest zielona, następny odczyt ponawia go jeszcze raz.
+ */
 function WaitLocalRetry() {
   const { trip, doc } = useTrip()
   const { state } = useLocalClaude()
-  const go = state && (state.connected || !state.enabled)
   useEffect(() => {
-    if (go) void runImports(trip.id, doc)
-  }, [go, trip.id, doc])
+    if (state && (state.connected || !state.enabled)) void runImports(trip.id, doc)
+  }, [state, trip.id, doc])
   return null
 }
 
@@ -218,7 +221,3 @@ export function DraftReview({ onEdit }: { onEdit: (cardId: string) => void }) {
     document.body,
   )
 }
-
-/** Znaczek przy szkicu: czym odczytano plik. */
-export const sourceLabel = (source: 'api' | 'local') =>
-  source === 'local' ? 'lokalny Claude' : 'API'

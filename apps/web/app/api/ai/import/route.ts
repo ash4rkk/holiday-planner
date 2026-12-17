@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import type { AiSource } from '@planer/core'
 import { z } from 'zod'
 import { budgetAllows, MONTHLY_BUDGET_PLN, WORST_CASE } from '@/lib/ai/budget'
 import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
@@ -7,13 +8,11 @@ import { type Extracted, importSpec, toDraft } from '@/lib/ai/import'
 import { localClaudeConfigured } from '@/lib/ai/local/config'
 import { LocalError } from '@/lib/ai/local/queue'
 import { pathFor } from '@/lib/ai/local/setting'
-import { type AiSource, runTurn, type TurnResult } from '@/lib/ai/runner'
+import { runTurn, type TurnResult } from '@/lib/ai/runner'
 import { nowInTrip } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
 import { resolvePlace } from '@/lib/maps-resolve'
 import { getTrip } from '@/lib/trips'
-
-export type { ImportDraft } from '@/lib/ai/import'
 
 const body = z.object({
   tripId: z.string(),

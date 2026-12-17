@@ -1,59 +1,64 @@
 'use client'
 
+import type { AiSource } from '@planer/core'
 import { useCallback, useEffect, useState } from 'react'
 import { cx } from '@/components/ui'
+import { saveLocalClaude } from '@/lib/ai/local/actions'
+import type { LocalClaudeStatus } from '@/lib/ai/local/setting'
 
 // Lokalny Claude w interfejsie: przełącznik osoby (zapis na serwerze, dla profilu) i kropka
 // połączenia. Bez sekretu na serwerze (`configured: false`) nic się nie pokazuje.
 
-export type LocalClaudeState = { configured: boolean; connected: boolean; enabled: boolean }
+type LocalClaudeState = LocalClaudeStatus
 
 const POLL_MS = 15_000
 
-/** Stan lokalnego Claude odświeżany co 15 s, gdy karta jest widoczna. */
+/** Znaczek przy odpowiedzi czatu i szkicu: czym poszło. */
+export const sourceLabel = (source: AiSource) => (source === 'local' ? 'lokalny Claude' : 'API')
+
+/**
+ * Stan lokalnego Claude: raz na wejściu, a gdy funkcja jest skonfigurowana — co 15 s przy widocznej
+ * karcie (kropka połączenia, ponowienie importu). Bez sekretu na serwerze jedno zapytanie i koniec.
+ */
 export function useLocalClaude() {
   const [state, setState] = useState<LocalClaudeState | null>(null)
   const refresh = useCallback(async () => {
     const res = await fetch('/api/ai/local', { cache: 'no-store' }).catch(() => null)
     if (res?.ok) setState((await res.json()) as LocalClaudeState)
   }, [])
+  const configured = state?.configured === true
   useEffect(() => {
     void refresh()
+  }, [refresh])
+  useEffect(() => {
+    if (!configured) return
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void refresh()
     }, POLL_MS)
     return () => clearInterval(timer)
-  }, [refresh])
+  }, [configured, refresh])
   const setEnabled = useCallback(async (enabled: boolean) => {
     setState((s) => (s ? { ...s, enabled } : s))
-    const res = await fetch('/api/ai/local', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ enabled }),
-    }).catch(() => null)
-    if (res?.ok) setState((await res.json()) as LocalClaudeState)
-    else setState((s) => (s ? { ...s, enabled: !enabled } : s))
+    const saved = await saveLocalClaude(enabled).catch(() => null)
+    setState((s) => saved ?? (s ? { ...s, enabled: !enabled } : s))
   }, [])
   return { state, setEnabled, refresh }
 }
 
 /** Kropka „połączony / niepołączony” — zieleń albo wygaszony tekst (brak połączenia to nie błąd). */
-export function LocalDot({ connected, className }: { connected: boolean; className?: string }) {
+function LocalDot({ connected }: { connected: boolean }) {
   return (
     <span
       className={cx(
         'inline-block size-2 shrink-0 rounded-full',
         connected ? 'bg-green' : 'bg-subtle',
-        className,
       )}
       aria-hidden="true"
     />
   )
 }
 
-export const connectionLabel = (connected: boolean) => (connected ? 'połączony' : 'niepołączony')
-
-/** Przełącznik „lokalny Claude” z kropką połączenia (ustawienia AI, czat). */
+/** Przełącznik „lokalny Claude” z kropką połączenia (ustawienia AI, czat; tylko przy `configured`). */
 export function LocalClaudeToggle({
   state,
   onChange,
@@ -63,7 +68,6 @@ export function LocalClaudeToggle({
   onChange: (enabled: boolean) => void
   compact?: boolean
 }) {
-  if (!state.configured) return null
   return (
     <label className={cx('flex min-h-11 items-center gap-3', compact ? 'text-xs' : 'text-sm')}>
       <input
@@ -76,7 +80,7 @@ export function LocalClaudeToggle({
         lokalny Claude
         <span className="flex items-center gap-1.5 text-xs text-subtle">
           <LocalDot connected={state.connected} />
-          {connectionLabel(state.connected)}
+          {state.connected ? 'połączony' : 'niepołączony'}
           {!compact && ' · odpowiedzi z subskrypcji na komputerze, bez kosztu API'}
         </span>
       </span>
@@ -93,7 +97,7 @@ export function LocalClaudeSettings({ answers }: { answers?: number }) {
       <LocalClaudeToggle state={state} onChange={(on) => void setEnabled(on)} />
       <p className="text-xs text-subtle">
         {answers !== undefined &&
-          `w tym miesiącu: ${answers} ${answers === 1 ? 'odpowiedź' : 'odpowiedzi'} · poza limitem miesięcznym · `}
+          `w tym miesiącu: ${answers} ${answers === 1 ? 'odpowiedź' : 'odpowiedzi'} czatu · poza limitem miesięcznym · `}
         gdy komputer jest wyłączony, nic nie idzie po cichu przez API
       </p>
     </section>

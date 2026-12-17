@@ -1,3 +1,4 @@
+import type { AiSource } from '@planer/core'
 import {
   type CardChange,
   type CardLocation,
@@ -25,7 +26,7 @@ import { LocalError } from '@/lib/ai/local/queue'
 import { pathFor } from '@/lib/ai/local/setting'
 import { isPlanningQuestion } from '@/lib/ai/planning'
 import { CHAT_INSTRUCTIONS } from '@/lib/ai/prompts'
-import { type AiSource, type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
+import { type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
 import { CHAT_TOOLS } from '@/lib/ai/tools'
 import { attachmentInDoc, loadTripDoc, nowInTrip, tripContextFor } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'

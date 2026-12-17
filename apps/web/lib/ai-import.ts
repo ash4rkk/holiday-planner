@@ -1,8 +1,8 @@
 'use client'
 
-import { attachFile, attachmentUrl, type CardType, createCard } from '@planer/core'
+import { attachFile, attachmentUrl, type CardType, createCard, isAiSource } from '@planer/core'
 import type * as Y from 'yjs'
-import type { ImportDraft } from '@/app/api/ai/import/route'
+import type { ImportDraft } from '@/lib/ai/import'
 import { importReply } from './import-reply'
 import { type ImportJob, randomId, shareStore } from './share-store'
 
@@ -107,7 +107,7 @@ async function processJob(doc: Y.Doc, job: ImportJob): Promise<string> {
       // Bilet, rezerwacja i paragon to rzeczy już załatwione.
       ...(d.type !== 'note' && { status: 'booked' as const }),
       aiDraft: true,
-      ...((body.source === 'api' || body.source === 'local') && { aiSource: body.source }),
+      ...(isAiSource(body.source) && { aiSource: body.source }),
     },
     new Date(),
     draftLines(d),

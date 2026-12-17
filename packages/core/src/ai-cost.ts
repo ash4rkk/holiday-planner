@@ -87,9 +87,15 @@ export function parseBudgetPln(raw: string | undefined, fallback: number): numbe
 }
 
 /** Skąd odpowiedź AI: płatne API albo lokalny Claude (subskrypcja na komputerze osoby). */
-export type AiUsageSource = 'api' | 'local'
+export type AiSource = 'api' | 'local'
+
+export const isAiSource = (value: unknown): value is AiSource =>
+  value === 'api' || value === 'local'
+
+/** Rodzaj wywołania AI (koszty po rodzaju, droga dla osoby). */
+export type AiKind = 'chat' | 'import' | 'place'
 
 /** Koszt w USD według źródła: lokalny Claude idzie z subskrypcji, więc nic nie kosztuje. */
-export function sourceCostUsd(source: AiUsageSource, model: string, u: UsageLike): number {
+export function sourceCostUsd(source: AiSource, model: string, u: UsageLike): number {
   return source === 'local' ? 0 : costUsd(model, u)
 }

@@ -1,4 +1,4 @@
-import type { AiKind } from './runner'
+import type { AiKind } from '@planer/core'
 
 // Którą drogą idzie tura AI. Jedyna reguła lokalnego Claude w wyborze: przy włączonym przełączniku
 // i braku połączenia nic nie idzie po cichu przez płatne API — chyba że osoba wprost wybrała

@@ -1,3 +1,4 @@
+import type { AiSource } from './ai-cost'
 import type { Amount } from './amounts'
 import type { Booking } from './booking'
 import { daysBetween, formatShortDate } from './dates'
@@ -68,7 +69,7 @@ export type CardFields = {
   templateId?: string
   aiDraft?: boolean
   /** Czym odczytano szkic z importu (znaczek przy szkicu; tylko przy skonfigurowanym lokalnym Claude). */
-  aiSource?: 'api' | 'local'
+  aiSource?: AiSource
   createdAt: string
   updatedAt: string
   deletedAt?: string // kosz: przywracanie przez 30 dni

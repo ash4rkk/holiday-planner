@@ -1,6 +1,6 @@
 import 'server-only'
+import type { AiKind } from '@planer/core'
 import { appSettings, eq, getDb } from '@planer/core/db'
-import type { AiKind } from '@/lib/ai/runner'
 import { type AiPath, choosePath } from '../path'
 import { localClaudeConfigured } from './config'
 import { localQueue } from './queue'
@@ -32,7 +32,9 @@ export async function setLocalClaudeEnabled(profile: string, enabled: boolean): 
 }
 
 /** Stan dla interfejsu: czy funkcja jest, czy pośrednik połączony, czy osoba ją włączyła. */
-export async function localClaudeStatus(profile: string) {
+export type LocalClaudeStatus = { configured: boolean; connected: boolean; enabled: boolean }
+
+export async function localClaudeStatus(profile: string): Promise<LocalClaudeStatus> {
   const configured = localClaudeConfigured()
   return {
     configured,

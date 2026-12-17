@@ -15,6 +15,7 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core'
+import type { AiKind, AiSource } from '../ai-cost'
 import type { DemoWeatherDay } from '../demo-weather'
 import type { CardChange, CardProposal, ProposalDecision } from '../proposals'
 
@@ -213,7 +214,7 @@ export const aiMessages = pgTable(
     // Decyzje osób przy propozycjach i zmianach (`p0` = karta 0, `c1` = zmiana 1), wspólne dla obu.
     decisions: jsonb('decisions').$type<Record<string, ProposalDecision>>().notNull().default({}),
     // Czym przyszła odpowiedź: API albo lokalny Claude (znaczek w czacie).
-    source: text('source').$type<'api' | 'local'>().notNull().default('api'),
+    source: text('source').$type<AiSource>().notNull().default('api'),
     // Dawna „nowa rozmowa” (przed historią rozmów); już nieużywane, rozmowy są w `ai_conversations`.
     archived: boolean('archived').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -228,7 +229,7 @@ export const aiMessages = pgTable(
 export const aiUsage = pgTable('ai_usage', {
   id: uuid('id').primaryKey().defaultRandom(),
   userId: uuid('user_id').references(() => users.id, { onDelete: 'set null' }),
-  kind: text('kind').$type<'chat' | 'import' | 'place'>().notNull(),
+  kind: text('kind').$type<AiKind>().notNull(),
   model: text('model').notNull(),
   inputTokens: integer('input_tokens').notNull(),
   outputTokens: integer('output_tokens').notNull(),
@@ -237,7 +238,7 @@ export const aiUsage = pgTable('ai_usage', {
   webSearches: integer('web_searches').notNull().default(0),
   costPln: real('cost_pln').notNull(),
   // `local` — lokalny Claude (subskrypcja, koszt 0); limit miesięczny liczy tylko `api`.
-  source: text('source').$type<'api' | 'local'>().notNull().default('api'),
+  source: text('source').$type<AiSource>().notNull().default('api'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 

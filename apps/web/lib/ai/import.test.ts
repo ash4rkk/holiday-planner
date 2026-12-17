@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { UsageEntry } from './budget'
 import { importSpec, toDraft } from './import'
 import type { LocalJob } from './local/protocol'
 import { LocalQueue } from './local/queue'
-import { runLocalTurn, type UsageEntry } from './local/run'
+import { runLocalTurn } from './local/run'
 
 // Import zdjęcia albo PDF-u drogą `local`: udawany pośrednik odbiera zadanie z tej samej kolejki,
 // której używają trasy `/api/ai/local/bridge/*`, i odsyła ustrukturyzowany wynik.

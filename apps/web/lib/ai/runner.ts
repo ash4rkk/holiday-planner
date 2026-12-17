@@ -1,7 +1,7 @@
 import 'server-only'
 import type Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
-import type { UsageLike } from '@planer/core'
+import type { AiKind, AiSource, UsageLike } from '@planer/core'
 import type { z } from 'zod'
 import { budgetAllows, recordUsage } from '@/lib/ai/budget'
 import { anthropic, fallback } from '@/lib/ai/client'
@@ -12,8 +12,6 @@ import { runLocalTurn } from '@/lib/ai/local/run'
 // rund Messages API (limit przed każdą rundą, `pause_turn`, odmowa, ucięcie, cache, zużycie).
 // Droga `local` (lokalny Claude, `lib/ai/local/`) dostaje to samo i oddaje te same zdarzenia.
 
-export type AiKind = 'chat' | 'import' | 'place'
-export type AiSource = 'api' | 'local'
 export type Param = Anthropic.Beta.BetaMessageParam
 export type UserBlock = Anthropic.Beta.BetaContentBlockParam
 export type FileBlock = Anthropic.Beta.BetaImageBlockParam | Anthropic.Beta.BetaRequestDocumentBlock
