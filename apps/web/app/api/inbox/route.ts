@@ -44,6 +44,7 @@ export async function POST(request: Request) {
     resolved ??
     (await resolvePlace(shared, {
       userId: user.id,
+      profile: user.name,
       near: tripArea(trip),
       nearAt: await tripPlace(trip),
     }))

@@ -22,6 +22,13 @@ import { useSheet } from '@/lib/use-sheet'
 
 type TripOption = { id: string; title: string; startDate: string | null; endDate: string | null }
 type Place = NonNullable<OutboxShare['place']>
+/** Rozwinięte miejsce; `noPin` — nazwy nie ustalił lokalny Claude, bo był niepołączony. */
+type Resolved = Place & { otherUrl?: string; noPin?: 'local-unavailable' }
+
+/** Do kolejki idzie samo miejsce, bez dopisku dla ekranu. */
+function placeOnly({ noPin: _, ...place }: Resolved): Place {
+  return place
+}
 
 /** Po dodaniu okno zamyka się samo (wraca do Map) — tyle czasu jest na „cofnij”. */
 const CLOSE_AFTER_MS = 2000
@@ -45,7 +52,7 @@ export function ShareScreen({ trips }: { trips: TripOption[] }) {
   const [note, setNote] = useState('')
   const [noteOpen, setNoteOpen] = useState(false)
   // undefined = rozwijam, null = nie udało się (bez sieci albo to nie link do mapy)
-  const [place, setPlace] = useState<Place | null | undefined>(undefined)
+  const [place, setPlace] = useState<Resolved | null | undefined>(undefined)
   const [phase, setPhase] = useState<'form' | 'sending' | 'done' | 'undoing' | 'left'>('form')
   const [offline, setOffline] = useState(false)
   const [message, setMessage] = useState<string>()
@@ -89,7 +96,7 @@ export function ShareScreen({ trips }: { trips: TripOption[] }) {
       body: JSON.stringify({ title: share.title, text: share.text, url: share.url, tripId }),
       signal: controller.signal,
     })
-      .then((res) => (res.ok ? (res.json() as Promise<Place & { otherUrl?: string }>) : null))
+      .then((res) => (res.ok ? (res.json() as Promise<Resolved>) : null))
       .then((p) => setPlace(p?.name ? p : null))
       .catch(() => controller.signal.aborted || setPlace(null))
     return () => controller.abort()
@@ -134,7 +141,7 @@ export function ShareScreen({ trips }: { trips: TripOption[] }) {
       url: share.url,
       note: note.trim() || undefined,
       type,
-      ...(place && { place }),
+      ...(place && { place: placeOnly(place) }),
       createdAt: Date.now(),
     })
     if (share.id !== 'query') await shareStore.delete('pending', share.id)
@@ -271,6 +278,9 @@ export function ShareScreen({ trips }: { trips: TripOption[] }) {
                 <div className="px-1">
                   <p className="font-bold">{name}</p>
                   {address && <p className="text-xs text-subtle">{address}</p>}
+                  {place?.noPin === 'local-unavailable' && (
+                    <p className="text-xs text-subtle">bez pinezki · lokalny Claude niepołączony</p>
+                  )}
                 </div>
               </>
             )}
