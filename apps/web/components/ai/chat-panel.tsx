@@ -635,7 +635,8 @@ function ChatPanel({
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
   const [status, setStatus] = useState<string>()
-  const [error, setError] = useState<{ text: string; retry?: string }>()
+  // `viaApi`: lokalny Claude zawiódł — „ponów przez API” zadaje to samo pytanie jednorazowo przez API.
+  const [error, setError] = useState<{ text: string; retry?: string; viaApi?: boolean }>()
   const [announce, setAnnounce] = useState('')
   const list = useRef<HTMLDivElement>(null)
   const field = useRef<HTMLTextAreaElement>(null)
@@ -728,7 +729,7 @@ function ChatPanel({
     else queued.current.set(message.id, [...(queued.current.get(message.id) ?? []), [key, value]])
   }
 
-  const send = async (text: string) => {
+  const send = async (text: string, viaApi = false) => {
     const question = text.trim()
     if (!question || busy) return
     // Bez zasięgu pytanie nie przepada: wraca do kolejki i poleci po powrocie sieci.
@@ -768,6 +769,7 @@ function ChatPanel({
           tripId: trip.id,
           message: question,
           conversationId: choice.current === 'new' ? null : (choice.current ?? null),
+          ...(viaApi && { viaApi: true }),
         }),
         signal: abort.current.signal,
       })
@@ -776,7 +778,10 @@ function ChatPanel({
         // Pytanie nie poszło: wraca do pola, żeby nie trzeba było pisać od nowa.
         drop()
         setInput(question)
-        setError({ text: b.error ?? 'AI nie odpowiedziało' })
+        setError({
+          text: b.error ?? 'AI nie odpowiedziało',
+          ...(b.viaApi && { retry: question, viaApi: true }),
+        })
         if (res.status === 409) void refresh()
         if (b.local) void local.refresh()
         return
@@ -832,11 +837,18 @@ function ChatPanel({
                   body: JSON.stringify({ tripId: trip.id, messageId: data.id, key, value: v }),
                 }).catch(() => {})
             setBudget(data.budget)
+            // Lokalny Claude odpadł w trakcie: tekst został zapisany, a pod nim błąd z przyciskiem.
+            if (data.failure)
+              setError({ text: data.failure.message, retry: question, viaApi: true })
             setAnnounce(data.stopped ? 'odpowiedź przerwana' : 'odpowiedź gotowa')
           } else if (event === 'error') {
             finished = true
             drop()
-            setError({ text: data.message, retry: data.retry ? question : undefined })
+            setError({
+              text: data.message,
+              retry: data.retry ? question : undefined,
+              viaApi: Boolean(data.viaApi),
+            })
           }
         }
       }
@@ -1151,6 +1163,16 @@ function ChatPanel({
                     className="min-h-11 px-2 font-bold text-accent"
                   >
                     ponów
+                  </button>
+                )}
+                {error.retry && error.viaApi && (
+                  <button
+                    type="button"
+                    onClick={() => void send(error.retry as string, true)}
+                    disabled={busy}
+                    className="min-h-11 px-2 font-bold text-accent"
+                  >
+                    ponów przez API
                   </button>
                 )}
               </p>

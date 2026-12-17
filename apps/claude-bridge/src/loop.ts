@@ -1,5 +1,6 @@
 import { log } from './log'
 import { FatalError, type Planer } from './planer'
+import type { LocalJob } from './protocol'
 import { runJob } from './run-job'
 
 // Pętla pośrednika: dwa „miejsca” pytają planer o zadania (najwyżej 2 zadania naraz), po błędzie
@@ -13,7 +14,14 @@ export function backoff(failures: number): number {
   return Math.min(MAX_BACKOFF_MS, 1000 * 2 ** Math.max(0, failures - 1))
 }
 
-export async function runLoop(planer: Planer, stop: AbortSignal): Promise<void> {
+/** Wykonanie zadania (w Agent SDK; w testach udawane). */
+export type JobRunner = (job: LocalJob, planer: Planer, abort: AbortController) => Promise<void>
+
+export async function runLoop(
+  planer: Planer,
+  stop: AbortSignal,
+  run: JobRunner = runJob,
+): Promise<void> {
   const running = new Map<string, AbortController>()
   let online: boolean | undefined
   const setOnline = (value: boolean) => {
@@ -44,7 +52,7 @@ export async function runLoop(planer: Planer, stop: AbortSignal): Promise<void> 
         const controller = new AbortController()
         running.set(job.id, controller)
         try {
-          await runJob(job, planer, controller)
+          await run(job, planer, controller)
         } finally {
           running.delete(job.id)
         }
