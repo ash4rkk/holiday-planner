@@ -3,13 +3,21 @@
 import { attachFile, attachmentUrl, type CardType, createCard } from '@planer/core'
 import type * as Y from 'yjs'
 import type { ImportDraft } from '@/app/api/ai/import/route'
+import { importReply } from './import-reply'
 import { type ImportJob, randomId, shareStore } from './share-store'
 
 // Import AI: zdjęcie/PDF → kolejka w IndexedDB → (z siecią) upload załącznika → /api/ai/import →
 // karta-szkic (aiDraft) z plikiem. Offline pliki czekają w kolejce do powrotu sieci.
 
-type State = { busy: string | null; queued: number; error: string | null; fresh: string[] }
-let state: State = { busy: null, queued: 0, error: null, fresh: [] }
+type State = {
+  busy: string | null
+  queued: number
+  error: string | null
+  fresh: string[]
+  /** Wyjazd, którego kolejka czeka na lokalnego Claude (włączony, ale niepołączony). */
+  waitingLocal: string | null
+}
+let state: State = { busy: null, queued: 0, error: null, fresh: [], waitingLocal: null }
 const listeners = new Set<() => void>()
 const set = (patch: Partial<State>) => {
   state = { ...state, ...patch }
@@ -46,9 +54,8 @@ export function draftLines(d: ImportDraft): string {
 }
 
 class PermanentError extends Error {}
-
-/** Tyle razy serwer może nie odczytać pliku, zanim zadanie odpadnie (każda próba kosztuje). */
-const MAX_ATTEMPTS = 3
+/** Lokalny Claude niepołączony: plik czeka w kolejce, aż się połączy (albo „przez API”). */
+class WaitLocal extends Error {}
 
 async function upload(job: ImportJob): Promise<NonNullable<ImportJob['attachment']>> {
   const form = new FormData()
@@ -71,19 +78,19 @@ async function processJob(doc: Y.Doc, job: ImportJob): Promise<string> {
   const res = await fetch('/api/ai/import', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ tripId: job.tripId, attachmentId: meta.id }),
+    body: JSON.stringify({
+      tripId: job.tripId,
+      attachmentId: meta.id,
+      ...(job.viaApi && { viaApi: true }),
+    }),
   })
   const body = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    if (res.status >= 400 && res.status < 500 && res.status !== 401 && res.status !== 403) {
-      throw new PermanentError(body.error ?? 'AI nie odczytało pliku')
-    }
-    // Serwer odpowiedział błędem (nie brak sieci): liczymy próby, żeby plik nie krążył bez końca.
-    const attempts = (job.attempts ?? 0) + 1
-    if (res.status !== 401 && res.status !== 403) {
-      if (attempts >= MAX_ATTEMPTS) throw new PermanentError(body.error ?? 'AI nie odczytało pliku')
-      await shareStore.put('imports', { ...job, attachment: meta, attempts })
-    }
+  const reply = importReply(res.status, body, job.attempts ?? 0)
+  if (reply.kind === 'permanent') throw new PermanentError(reply.error)
+  if (reply.kind === 'wait-local') throw new WaitLocal()
+  if (reply.kind === 'retry') {
+    if (reply.attempts)
+      await shareStore.put('imports', { ...job, attachment: meta, attempts: reply.attempts })
     throw new Error('import')
   }
   const d = body.draft as ImportDraft
@@ -100,6 +107,7 @@ async function processJob(doc: Y.Doc, job: ImportJob): Promise<string> {
       // Bilet, rezerwacja i paragon to rzeczy już załatwione.
       ...(d.type !== 'note' && { status: 'booked' as const }),
       aiDraft: true,
+      ...((body.source === 'api' || body.source === 'local') && { aiSource: body.source }),
     },
     new Date(),
     draftLines(d),
@@ -110,6 +118,14 @@ async function processJob(doc: Y.Doc, job: ImportJob): Promise<string> {
     .then((c) => c.add(attachmentUrl(meta.id)))
     .catch(() => {})
   return id
+}
+
+/** „Przez API” przy imporcie czekającym na lokalnego Claude: pliki wyjazdu z kolejki jednorazowo przez API. */
+export async function importViaApi(tripId: string, doc: Y.Doc) {
+  for (const job of await shareStore.all('imports'))
+    if (job.tripId === tripId) await shareStore.put('imports', { ...job, viaApi: true })
+  set({ waitingLocal: null })
+  await runImports(tripId, doc)
 }
 
 const running = new Set<string>()
@@ -130,12 +146,16 @@ export async function runImports(tripId: string, doc: Y.Doc) {
       try {
         const cardId = await processJob(doc, job)
         await shareStore.delete('imports', job.id)
-        set({ fresh: [...state.fresh, cardId] })
+        set({ fresh: [...state.fresh, cardId], waitingLocal: null })
       } catch (error) {
         if (error instanceof PermanentError) {
           await shareStore.delete('imports', job.id)
           set({ error: `${job.file.name}: ${error.message}` })
-        } else break // sieć — spróbujemy po powrocie
+        } else {
+          // Czeka na lokalnego Claude (ponowi `ImportRunner` po połączeniu) albo na sieć.
+          set({ waitingLocal: error instanceof WaitLocal ? tripId : null })
+          break
+        }
       } finally {
         set({ busy: null })
       }

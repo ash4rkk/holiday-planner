@@ -47,6 +47,8 @@ export type ImportJob = {
   attachment?: Record<string, unknown> & { id: string }
   /** Ile razy serwer nie odczytał pliku; po kilku próbach zadanie odpada. */
   attempts?: number
+  /** „Przez API” przy imporcie czekającym na lokalnego Claude: jednorazowo drogą API. */
+  viaApi?: boolean
 }
 
 type Stores = {

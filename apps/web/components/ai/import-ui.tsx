@@ -13,10 +13,11 @@ import {
 import { Sparkles, X } from 'lucide-react'
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { useLocalClaude } from '@/components/ai/local-claude'
 import { TYPE_STYLE } from '@/components/card/type-style'
 import { Toast } from '@/components/toast-stack'
 import { buttonClass, cx } from '@/components/ui'
-import { importStore, runImports } from '@/lib/ai-import'
+import { importStore, importViaApi, runImports } from '@/lib/ai-import'
 import { withUndo } from '@/lib/undo'
 import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
@@ -26,9 +27,10 @@ export function useImportState() {
   return useSyncExternalStore(importStore.subscribe, importStore.get, importStore.get)
 }
 
-/** Przetwarza kolejkę importu wyjazdu: po otwarciu widoku i po powrocie sieci. */
+/** Przetwarza kolejkę importu wyjazdu: po otwarciu widoku, po powrocie sieci i po połączeniu lokalnego Claude. */
 export function ImportRunner() {
   const { trip, doc, ready } = useTrip()
+  const { waitingLocal } = useImportState()
   useEffect(() => {
     if (!ready) return
     const run = () => void runImports(trip.id, doc)
@@ -36,12 +38,24 @@ export function ImportRunner() {
     window.addEventListener('online', run)
     return () => window.removeEventListener('online', run)
   }, [trip.id, doc, ready])
+  return ready && waitingLocal === trip.id ? <WaitLocalRetry /> : null
+}
+
+/** Kolejka czeka na lokalnego Claude: stan co 15 s, a po połączeniu (albo wyłączeniu) import rusza sam. */
+function WaitLocalRetry() {
+  const { trip, doc } = useTrip()
+  const { state } = useLocalClaude()
+  const go = state && (state.connected || !state.enabled)
+  useEffect(() => {
+    if (go) void runImports(trip.id, doc)
+  }, [go, trip.id, doc])
   return null
 }
 
 /** Pasek nad menu: „AI czyta plik…”, kolejka offline, błąd importu. */
 export function ImportStatus() {
-  const { busy, queued, error } = useImportState()
+  const { trip, doc } = useTrip()
+  const { busy, queued, error, waitingLocal } = useImportState()
   if (!busy && !queued && !error) return null
   return (
     <Toast>
@@ -67,6 +81,19 @@ export function ImportStatus() {
           </>
         ) : busy ? (
           <span className="truncate">AI czyta {busy}…</span>
+        ) : waitingLocal === trip.id ? (
+          <>
+            <span className="min-w-0 flex-1 truncate text-muted">
+              w kolejce: {queued} · czeka na lokalnego Claude
+            </span>
+            <button
+              type="button"
+              onClick={() => void importViaApi(trip.id, doc)}
+              className="press -mr-1 min-h-11 shrink-0 px-2 text-accent"
+            >
+              przez API
+            </button>
+          </>
         ) : (
           <span className="truncate text-muted">w kolejce: {queued} · wyślę, gdy wróci zasięg</span>
         )}
@@ -132,6 +159,7 @@ export function DraftReview({ onEdit }: { onEdit: (cardId: string) => void }) {
       <section className="island w-full max-w-md border-dashed border-accent p-4">
         <p className="flex items-center gap-1 text-xs text-accent">
           <Sparkles className="size-3.5" aria-hidden="true" /> AI rozpoznało dokument — sprawdź dane
+          {card.aiSource && <span className="text-subtle"> · {sourceLabel(card.aiSource)}</span>}
         </p>
         <div className="mt-2 flex items-start gap-2">
           <span
@@ -190,3 +218,7 @@ export function DraftReview({ onEdit }: { onEdit: (cardId: string) => void }) {
     document.body,
   )
 }
+
+/** Znaczek przy szkicu: czym odczytano plik. */
+export const sourceLabel = (source: 'api' | 'local') =>
+  source === 'local' ? 'lokalny Claude' : 'API'

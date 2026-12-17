@@ -1,67 +1,35 @@
 import Anthropic from '@anthropic-ai/sdk'
-import {
-  addDays,
-  arrivalFromText,
-  CARD_TYPES,
-  formatDateSpan,
-  isIsoDate,
-  isIsoTime,
-  withoutAmounts,
-} from '@planer/core'
 import { z } from 'zod'
 import { budgetAllows, MONTHLY_BUDGET_PLN, WORST_CASE } from '@/lib/ai/budget'
 import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 import { attachmentBlock } from '@/lib/ai/files'
-import { IMPORT_INSTRUCTIONS } from '@/lib/ai/prompts'
-import { runTurn, type TurnResult } from '@/lib/ai/runner'
+import { type Extracted, importSpec, toDraft } from '@/lib/ai/import'
+import { localClaudeConfigured } from '@/lib/ai/local/config'
+import { LocalError } from '@/lib/ai/local/queue'
+import { pathFor } from '@/lib/ai/local/setting'
+import { type AiSource, runTurn, type TurnResult } from '@/lib/ai/runner'
 import { nowInTrip } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
 import { resolvePlace } from '@/lib/maps-resolve'
 import { getTrip } from '@/lib/trips'
 
-// Schemat odpowiedzi modelu (ustrukturyzowane wyjście — API gwarantuje zgodny JSON).
-const Extracted = z.object({
-  type: z.enum(CARD_TYPES),
-  title: z.string().describe('krótki tytuł karty, np. „Lot WAW → FCO” albo nazwa hotelu'),
-  date: z.string().nullable().describe('YYYY-MM-DD'),
-  time: z.string().nullable().describe('HH:MM; transport — godzina odjazdu'),
-  end_time: z
-    .string()
-    .nullable()
-    .describe('HH:MM; transport — godzina przyjazdu (lokalna, jak na bilecie), inne typy — null'),
-  end_date: z
-    .string()
-    .nullable()
-    .describe(
-      'YYYY-MM-DD; nocleg — dzień wyjazdu, transport — dzień przyjazdu tylko gdy inny niż odjazdu',
-    ),
-  location_name: z.string().nullable().describe('transport — stacja lub lotnisko odjazdu'),
-  location_address: z.string().nullable(),
-  destination_name: z
-    .string()
-    .nullable()
-    .describe('transport — stacja lub lotnisko przyjazdu z miastem, inne typy — null'),
-  destination_address: z.string().nullable(),
-  amount: z.object({ value: z.number(), currency: z.string() }).nullable(),
-  details: z.array(z.object({ label: z.string(), value: z.string() })),
-  notes: z.string().nullable(),
+export type { ImportDraft } from '@/lib/ai/import'
+
+const body = z.object({
+  tripId: z.string(),
+  attachmentId: z.string(),
+  /** Jednorazowo przez API, choć osoba ma włączonego lokalnego Claude („przez API” przy szkicu). */
+  viaApi: z.boolean().optional(),
 })
 
-export type ImportDraft = {
-  type: (typeof CARD_TYPES)[number]
-  title: string
-  date?: string
-  time?: string
-  endTime?: string
-  endDate?: string
-  location?: { name: string; address?: string; lat?: number; lng?: number }
-  destination?: { name: string; address?: string; lat?: number; lng?: number }
-  amount?: { value: number; currency: string }
-  details: { label: string; value: string }[]
-  notes?: string
-}
+/**
+ * Lokalny Claude włączony, ale go nie ma (albo odpadł w trakcie): telefon trzyma plik w kolejce
+ * jako „czeka na lokalnego Claude” i ponawia po połączeniu — bez liczenia prób i bez API.
+ */
+const waitLocal = () =>
+  Response.json({ error: 'lokalny Claude niepołączony', waitLocal: true }, { status: 503 })
 
-const body = z.object({ tripId: z.string(), attachmentId: z.string() })
+const WAIT_LOCAL = new Set<LocalError['kind']>(['unavailable', 'disconnected', 'limit', 'auth'])
 
 /** Zdjęcie albo PDF (już zapisany jako załącznik) → szkic karty do zatwierdzenia. */
 export async function POST(request: Request) {
@@ -71,9 +39,12 @@ export async function POST(request: Request) {
   const { tripId, attachmentId } = parsed.data
   const trip = await getTrip(tripId)
   if (!trip) return Response.json({ error: 'nie ma takiego wyjazdu' }, { status: 404 })
-  if (!aiConfigured())
+  const path = await pathFor(user.name, 'import', parsed.data.viaApi)
+  if (path === 'unavailable') return waitLocal()
+  const via: AiSource = path
+  if (via === 'api' && !aiConfigured())
     return Response.json({ error: 'AI nie jest skonfigurowane na serwerze' }, { status: 503 })
-  if (!(await budgetAllows(WORST_CASE.import))) {
+  if (via === 'api' && !(await budgetAllows(WORST_CASE.import))) {
     return Response.json(
       { error: `limit AI na ten miesiąc (${MONTHLY_BUDGET_PLN} zł) wyczerpany` },
       { status: 402 },
@@ -82,36 +53,25 @@ export async function POST(request: Request) {
   const file = await attachmentBlock(attachmentId, tripId)
   if ('error' in file) return Response.json({ error: file.error }, { status: 422 })
 
-  let result: TurnResult<z.infer<typeof Extracted>>
+  let result: TurnResult<Extracted>
   try {
     result = await runTurn(
-      {
-        kind: 'import',
+      importSpec({
+        trip,
+        file,
+        now: nowInTrip(trip.timezone),
         userId: user.id,
         model: AI_MODEL,
-        effort: 'medium',
-        maxTokens: 16000,
-        system: [{ text: IMPORT_INSTRUCTIONS }],
-        message: [
-          file.block,
-          {
-            type: 'text',
-            text: `Wyjazd: ${trip.title} (${formatDateSpan(trip.startDate, trip.endDate)}), waluty: PLN${
-              trip.currencies.length ? `, ${trip.currencies.join(', ')}` : ''
-            }. Teraz: ${nowInTrip(trip.timezone)}. Plik: ${file.name}. Zamień ten dokument na kartę planu.`,
-          },
-        ],
-        output: Extracted,
-        // Bez ponowień w SDK (każde kosztuje, a kolejka w telefonie i tak ponawia) i z limitem
-        // krótszym niż 100 s Cloudflare, żeby telefon dostał odpowiedź, a nie zerwane połączenie.
-        // Przerwane wywołanie też kosztuje — zużycie z tego, co przyszło, zapisuje wejście do AI.
-        maxRetries: 0,
-        timeoutMs: 90_000,
-      },
-      {},
+        via,
+      }),
+      // Lokalny Claude też w limicie krótszym niż 100 s Cloudflare (API pilnuje `timeoutMs`).
+      { signal: AbortSignal.timeout(90_000) },
     )
   } catch (error) {
     console.warn('[ai] import', String(error))
+    // Lokalny Claude odpadł, wyczerpał limit subskrypcji albo się wylogował: plik czeka, tak jak
+    // bez połączenia. Przekroczony czas i inne błędy idą jak przy API (próby liczy telefon).
+    if (error instanceof LocalError && WAIT_LOCAL.has(error.kind)) return waitLocal()
     // Błąd trwały (plik za duży, za dużo stron, nieczytelny PDF): ponawianie nic nie da.
     if (
       error instanceof Anthropic.BadRequestError ||
@@ -128,62 +88,7 @@ export async function POST(request: Request) {
     return Response.json({ error: 'AI nie rozpoznało tego dokumentu' }, { status: 422 })
   }
 
-  const notes = withoutAmounts(out.notes ?? '')
-  // Model trzyma się schematu, ale formaty pól sprawdzamy sami — zły format = puste pole.
-  const currency = out.amount?.currency.trim().toUpperCase()
-  const draft: ImportDraft = {
-    type: out.type,
-    title: out.title.trim().slice(0, 120) || file.name,
-    ...(isIsoDate(out.date) && { date: out.date }),
-    ...(isIsoTime(out.time) && { time: out.time }),
-    ...(isIsoDate(out.end_date) && { endDate: out.end_date }),
-    ...(out.amount &&
-      out.amount.value > 0 &&
-      currency &&
-      /^[A-Z]{3}$/.test(currency) && {
-        amount: { value: Math.round(out.amount.value * 100) / 100, currency },
-      }),
-    // Kwota jest tylko w polu `amount`: składnia /+ w tekście weszłaby do sum drugi raz.
-    details: out.details
-      .map((d) => ({ label: d.label, value: withoutAmounts(d.value) }))
-      .filter((d) => d.label.trim() && d.value)
-      .slice(0, 12),
-    ...(notes && { notes }),
-  }
-  if (out.type === 'transport') {
-    // Przyjazd z pola, a gdy model zostawił go tylko w opisie — z tekstu („08:54 → 19:49”).
-    const endTime = isIsoTime(out.end_time)
-      ? out.end_time
-      : arrivalFromText([...draft.details.map((d) => `${d.label}: ${d.value}`), notes].join('\n'))
-    if (endTime) draft.endTime = endTime
-    // Przyjazd „przed” odjazdem bez daty przyjazdu to nocny przejazd: następny dzień.
-    if (endTime && draft.date && draft.time && endTime < draft.time && !draft.endDate)
-      draft.endDate = addDays(draft.date, 1)
-    if (draft.endDate && draft.date && draft.endDate <= draft.date) delete draft.endDate
-  }
-  const [location, destination] = await Promise.all([
-    place(out.location_name, out.location_address),
-    out.type === 'transport' ? place(out.destination_name, out.destination_address) : undefined,
-  ])
-  if (location) draft.location = location
-  if (destination) draft.destination = destination
-  return Response.json({ draft })
-}
-
-/** Miejsce ze współrzędnymi z geokodera, żeby karta od razu miała pinezkę na Mapie. */
-async function place(
-  rawName: string | null,
-  rawAddress: string | null,
-): Promise<ImportDraft['location']> {
-  const name = rawName?.trim()
-  if (!name) return undefined
-  const address = rawAddress?.trim() || undefined
-  const found = await resolvePlace({ text: [name, address].filter(Boolean).join('\n') }).catch(
-    () => null,
-  )
-  return {
-    name,
-    ...(address && { address }),
-    ...(found?.lat !== undefined && { lat: found.lat, lng: found.lng }),
-  }
+  const draft = await toDraft(out, file.name, (text) => resolvePlace({ text }))
+  // Znaczek „czym odczytano” tylko przy skonfigurowanym lokalnym Claude — inaczej to szum.
+  return Response.json({ draft, ...(localClaudeConfigured() && { source: result.source }) })
 }

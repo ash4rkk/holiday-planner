@@ -67,6 +67,8 @@ export type CardFields = {
   pinned: boolean
   templateId?: string
   aiDraft?: boolean
+  /** Czym odczytano szkic z importu (znaczek przy szkicu; tylko przy skonfigurowanym lokalnym Claude). */
+  aiSource?: 'api' | 'local'
   createdAt: string
   updatedAt: string
   deletedAt?: string // kosz: przywracanie przez 30 dni
@@ -105,6 +107,7 @@ export type EditableCardFields = Pick<
   | 'linkPreview'
   | 'templateId'
   | 'aiDraft'
+  | 'aiSource'
   | 'pinned'
   | 'skipped'
   | 'arriveMode'
