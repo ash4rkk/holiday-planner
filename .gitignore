@@ -15,4 +15,5 @@ next-env.d.ts
 /apps/web/public/pdf.worker.min.mjs
 .scratch/
 .agents/
+.claude/skills
 .docs/
