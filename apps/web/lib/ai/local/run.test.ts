@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
+import type { UsageEntry } from '../budget'
 import type { TurnSpec } from '../runner'
 import { CHAT_TOOLS } from '../tools'
 import type { LocalJob } from './protocol'
 import { LocalQueue } from './queue'
-import { runLocalTurn, type UsageEntry } from './run'
+import { runLocalTurn } from './run'
 
 // Droga `local` wspólnego wejścia do AI z udawanym pośrednikiem: zadanie odbiera ta sama
 // kolejka, której używają trasy `/api/ai/local/bridge/*`.
@@ -112,6 +113,17 @@ describe('droga local', () => {
       kind: 'unavailable',
     })
     expect(usage).toEqual([])
+  })
+
+  it('limit czasu tury (`timeoutMs`) obowiązuje też lokalnego Claude: zadanie przerwane', async () => {
+    const got = pickUp()
+    const turn = runLocalTurn({ ...spec, timeoutMs: 20_000 }, {}, { queue, record })
+    const caught = turn.catch((e) => e)
+    const { id } = await got
+    await queue.event(id, { type: 'text', delta: 'Szukam' })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(await caught).toMatchObject({ kind: 'aborted' })
+    expect(queue.aborted([id])).toEqual([id])
   })
 })
 
