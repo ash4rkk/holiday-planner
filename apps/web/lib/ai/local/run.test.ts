@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { TurnSpec } from '../runner'
+import { CHAT_TOOLS } from '../tools'
 import type { LocalJob } from './protocol'
 import { LocalQueue } from './queue'
 import { runLocalTurn, type UsageEntry } from './run'
@@ -111,5 +112,102 @@ describe('droga local', () => {
       kind: 'unavailable',
     })
     expect(usage).toEqual([])
+  })
+})
+
+describe('narzędzia planera u lokalnego Claude', () => {
+  it('zadanie ma narzędzia planera jako JSON Schema, bez wyszukiwania z API', async () => {
+    const got = pickUp()
+    const turn = runLocalTurn({ ...spec, tools: CHAT_TOOLS }, {}, { queue, record })
+    const job = await got
+    expect(job.tools.map((t) => t.name)).toEqual([
+      'read_attachment',
+      'propose_cards',
+      'propose_changes',
+      'propose_place_check',
+    ])
+    const cards = job.tools.find((t) => t.name === 'propose_cards')
+    expect(cards?.description).toContain('kart')
+    expect(cards?.input_schema).toMatchObject({ type: 'object', required: ['cards'] })
+    // Tylko opis, nazwa i schemat — bez pól Messages API (`strict`, `type`).
+    expect(Object.keys(cards ?? {}).sort()).toEqual(['description', 'input_schema', 'name'])
+    await queue.event(job.id, { type: 'done', text: '' })
+    await turn
+  })
+
+  it('wywołanie narzędzia trafia do obsługi, a jej wynik wraca do pośrednika', async () => {
+    const got = pickUp()
+    const calls: unknown[] = []
+    const statuses: string[] = []
+    const turn = runLocalTurn(
+      { ...spec, tools: CHAT_TOOLS },
+      {
+        onStatus: (s) => statuses.push(s),
+        onTool: async (call) => {
+          calls.push(call)
+          return { content: 'Pokazano propozycji: 1. Czekają na zatwierdzenie osoby.' }
+        },
+      },
+      { queue, record },
+    )
+    const { id } = await got
+    await queue.event(id, { type: 'status', text: 'szukam w sieci…' })
+    const reply = await queue.event(id, {
+      type: 'tool',
+      id: 't1',
+      name: 'propose_cards',
+      input: { cards: [{ title: 'Oceanarium' }] },
+    })
+    expect(calls).toEqual([
+      { id: 't1', name: 'propose_cards', input: { cards: [{ title: 'Oceanarium' }] } },
+    ])
+    expect(statuses).toEqual(['szukam w sieci…'])
+    expect(reply).toEqual({
+      ok: true,
+      result: { content: 'Pokazano propozycji: 1. Czekają na zatwierdzenie osoby.' },
+    })
+    await queue.event(id, { type: 'done', text: 'Proponuję Oceanarium.' })
+    expect((await turn).text).toBe('Proponuję Oceanarium.')
+  })
+
+  it('PDF z odczytu pliku wraca do pośrednika jako blok dokumentu, błąd jako błąd', async () => {
+    const got = pickUp()
+    const pdf = {
+      type: 'document' as const,
+      source: { type: 'base64' as const, media_type: 'application/pdf' as const, data: 'JVBE' },
+      title: 'bilet.pdf',
+    }
+    const turn = runLocalTurn(
+      { ...spec, tools: CHAT_TOOLS },
+      {
+        onTool: async ({ input }) =>
+          (input as { id: string }).id === 'a1'
+            ? { content: [pdf] }
+            : { content: 'nie ma takiego pliku w tym wyjeździe', isError: true },
+      },
+      { queue, record },
+    )
+    const { id } = await got
+    expect(
+      await queue.event(id, {
+        type: 'tool',
+        id: 't1',
+        name: 'read_attachment',
+        input: { id: 'a1' },
+      }),
+    ).toEqual({ ok: true, result: { content: [pdf] } })
+    expect(
+      await queue.event(id, {
+        type: 'tool',
+        id: 't2',
+        name: 'read_attachment',
+        input: { id: 'x' },
+      }),
+    ).toEqual({
+      ok: true,
+      result: { content: 'nie ma takiego pliku w tym wyjeździe', isError: true },
+    })
+    await queue.event(id, { type: 'done', text: '' })
+    await turn
   })
 })

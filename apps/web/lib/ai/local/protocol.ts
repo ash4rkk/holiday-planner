@@ -65,9 +65,9 @@ export type BridgeEvent =
     }
   | { type: 'error'; kind: BridgeErrorKind; message?: string }
 
-/** Wynik narzędzia dla pośrednika: tekst albo bloki (tekst, zdjęcie), ewentualnie błąd. */
+/** Wynik narzędzia dla pośrednika: tekst albo bloki (tekst, zdjęcie, PDF), ewentualnie błąd. */
 export type BridgeToolResult = {
-  content: string | ({ type: 'text'; text: string } | Extract<PromptBlock, { type: 'image' }>)[]
+  content: string | PromptBlock[]
   isError?: boolean
 }
 

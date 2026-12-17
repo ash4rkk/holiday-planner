@@ -1,6 +1,8 @@
 import { createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+// Tylko w teście: prawdziwe schematy narzędzi czatu (sam pośrednik nie importuje webu).
+import { CHAT_TOOLS } from '../../web/lib/ai/tools'
 import { backoff } from './loop'
 import { BUILTIN_TOOLS, jobOptions, mcpName } from './options'
 import type { LocalJob } from './protocol'
@@ -112,7 +114,7 @@ describe('narzędzia planera', () => {
     expect(result).toEqual({ content: [{ type: 'text', text: 'Pokazano propozycji: 1.' }] })
   })
 
-  it('zdjęcie i błąd z serwera', () => {
+  it('zdjęcie, PDF i błąd z serwera', () => {
     expect(
       toMcpResult({
         content: [
@@ -126,10 +128,68 @@ describe('narzędzia planera', () => {
         { type: 'image', data: 'AAA', mimeType: 'image/jpeg' },
       ],
     })
+    expect(
+      toMcpResult({
+        content: [
+          {
+            type: 'document',
+            source: { type: 'base64', media_type: 'application/pdf', data: 'JVBE' },
+            title: 'bilet.pdf',
+          },
+        ],
+      }),
+    ).toEqual({
+      content: [
+        {
+          type: 'resource',
+          resource: { uri: 'planer://plik/bilet.pdf', mimeType: 'application/pdf', blob: 'JVBE' },
+        },
+      ],
+    })
     expect(toMcpResult({ content: 'nie ma pliku', isError: true })).toEqual({
       content: [{ type: 'text', text: 'nie ma pliku' }],
       isError: true,
     })
+  })
+})
+
+describe('narzędzia czatu planera w SDK', () => {
+  const tools = CHAT_TOOLS.filter((t) => 'input_schema' in t) as {
+    name: string
+    input_schema: Record<string, unknown>
+  }[]
+
+  it('każde narzędzie planera ma w SDK te same pola co w schemacie', () => {
+    expect(tools.map((t) => t.name)).toEqual([
+      'read_attachment',
+      'propose_cards',
+      'propose_changes',
+      'propose_place_check',
+    ])
+    for (const tool of tools) {
+      const back = z.toJSONSchema(z.object(shapeOf(tool.input_schema)), {
+        target: 'draft-7',
+      }) as { properties: unknown }
+      expect(back.properties, tool.name).toEqual(tool.input_schema.properties)
+    }
+  })
+
+  it('zadanie z narzędziami planera: każde dozwolone bez pytania', () => {
+    const options = jobOptions(
+      {
+        ...job,
+        tools: tools.map((t) => ({ name: t.name, description: '', input_schema: t.input_schema })),
+      },
+      ctx(),
+    )
+    expect(options.allowedTools).toEqual([
+      'WebSearch',
+      'WebFetch',
+      'mcp__planer__read_attachment',
+      'mcp__planer__propose_cards',
+      'mcp__planer__propose_changes',
+      'mcp__planer__propose_place_check',
+    ])
   })
 })
 
