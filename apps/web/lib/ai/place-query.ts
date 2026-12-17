@@ -1,7 +1,7 @@
 import type { UsageLike } from '@planer/core'
 import { z } from 'zod'
-import { LocalError } from './local/queue'
-import type { AiPath } from './path'
+import type { AiGate } from './gate'
+import { localUnavailable } from './local/queue'
 import type { TurnResult, TurnSpec } from './runner'
 
 // Mapy Google po polsku udostępniają przetłumaczone nazwy („Baszta Rybacka”, „Zamek Królewski
@@ -18,12 +18,15 @@ const Answer = z.object({
     .describe('np. „Halászbástya, Budapest”; null, gdy nie wiadomo, o jakie miejsce chodzi'),
 })
 
+/** Dlaczego nazwy miejsca nie ustalono: lokalny Claude osoby niepołączony (dopisek przy miejscu). */
+export type PlaceSkip = 'local-unavailable'
+
 /** Wynik: zapytanie do geokodera, nic (AI wyłączone, limit, błąd, nieznane miejsce) albo krok pominięty, bo lokalny Claude niepołączony. */
-export type PlaceQuery = { query?: string; skipped?: 'local-unavailable' }
+export type PlaceQuery = { query?: string; skipped?: PlaceSkip }
 
 export type PlaceQueryDeps = {
   /** Droga dla osoby (wołana dopiero, gdy nazwy nie ma w pamięci). */
-  path: () => Promise<AiPath>
+  gate: () => Promise<AiGate>
   run: (spec: TurnSpec) => Promise<TurnResult>
   /** Pamięć nazw wspólna dla obu dróg; błąd nie zostaje. */
   cache: (key: string, load: () => Promise<string | null>) => Promise<string | null>
@@ -46,13 +49,16 @@ export async function placeQuery(
     .slice(0, 500)
   try {
     const query = await deps.cache(text.toLowerCase(), async () => {
-      const path = await deps.path()
-      if (path === 'unavailable') throw new Skipped()
+      const gate = await deps.gate()
+      if ('closed' in gate) {
+        if (gate.closed === 'local-unavailable') throw new Skipped()
+        throw new Error(gate.closed)
+      }
       let result: TurnResult
       try {
         result = await deps.run({
           kind: 'place',
-          via: path,
+          via: gate.via,
           userId,
           model: deps.model,
           effort: 'low',
@@ -66,7 +72,7 @@ export async function placeQuery(
         })
       } catch (error) {
         // Rozłączenie albo limit subskrypcji w trakcie = niepołączony dla tej nazwy.
-        if (error instanceof LocalError) throw new Skipped()
+        if (localUnavailable(error)) throw new Skipped()
         throw error
       }
       if (result.stop === 'budget') throw new Error('limit AI')

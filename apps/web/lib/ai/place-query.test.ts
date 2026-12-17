@@ -30,7 +30,9 @@ const localRun = (spec: TurnSpec) =>
   runLocalTurn(spec, {}, { queue, record: async (e) => void usage.push(e) })
 
 function deps(path: AiPath, run: PlaceQueryDeps['run'] = localRun): PlaceQueryDeps {
-  return { path: async () => path, run, cache: memo, model: 'claude-haiku-5-5' }
+  const gate = async () =>
+    path === 'unavailable' ? { closed: 'local-unavailable' as const } : { via: path }
+  return { gate, run, cache: memo, model: 'claude-haiku-5-5' }
 }
 
 /** Pośrednik odbiera zadanie i oddaje wynik ze schematem. */
@@ -73,6 +75,14 @@ describe('nazwa miejsca drogą local', () => {
     await queue.event(job.id, { type: 'error', kind: 'limit', message: 'limit subskrypcji' })
     expect(await result).toEqual({ skipped: 'local-unavailable' })
     expect(cache.size).toBe(0)
+  })
+
+  it('pośrednik nie zdąży w limicie czasu — bez zapytania, ale nie „niepołączony”', async () => {
+    const got = queue.next(25_000) as Promise<LocalJob>
+    const result = placeQuery(place, 'u1', deps('local'))
+    await got
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(await result).toEqual({})
   })
 })
 

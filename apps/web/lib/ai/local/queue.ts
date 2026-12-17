@@ -52,6 +52,16 @@ export type JobHooks = {
   signal?: AbortSignal
 }
 
+const UNAVAILABLE = new Set<LocalErrorKind>(['unavailable', 'disconnected', 'limit', 'auth'])
+
+/**
+ * Lokalnego Claude nie ma albo nie może odpowiedzieć (niepołączony, odpadł, limit subskrypcji,
+ * wylogowany) — dla importu „czeka”, dla nazwy miejsca „niepołączony”. Przerwanie, przekroczony
+ * czas i inne błędy idą jak przy API.
+ */
+export const localUnavailable = (error: unknown): error is LocalError =>
+  error instanceof LocalError && UNAVAILABLE.has(error.kind)
+
 type Entry = {
   job: LocalJob
   hooks: JobHooks

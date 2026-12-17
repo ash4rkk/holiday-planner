@@ -1,4 +1,3 @@
-import type { AiSource } from '@planer/core'
 import {
   type CardChange,
   type CardLocation,
@@ -22,8 +21,8 @@ import { AI_MODEL, aiConfigured } from '@/lib/ai/client'
 import { conversationTitle } from '@/lib/ai/conversation-title'
 import { dayFacts } from '@/lib/ai/day-facts'
 import { attachmentBlock } from '@/lib/ai/files'
+import { closedResponse, openAi } from '@/lib/ai/gate'
 import { LocalError } from '@/lib/ai/local/queue'
-import { pathFor } from '@/lib/ai/local/setting'
 import { isPlanningQuestion } from '@/lib/ai/planning'
 import { CHAT_INSTRUCTIONS } from '@/lib/ai/prompts'
 import { type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
@@ -187,20 +186,18 @@ export async function POST(request: Request) {
   // Szukanie w całej treści, nie tylko na początku: „możesz mi ułożyć…” też jest planowaniem.
   const planning = isPlanningQuestion(message)
   // Droga osoby: przy włączonym lokalnym Claude bez połączenia nic nie idzie po cichu przez API.
-  const path = await pathFor(user.name, 'chat', parsed.data.viaApi)
-  if (path === 'unavailable') {
+  const gate = await openAi({
+    profile: user.name,
+    kind: 'chat',
+    viaApi: parsed.data.viaApi,
+    worst: WORST_CASE.chatRound,
+  })
+  if ('closed' in gate) {
+    if (gate.closed !== 'local-unavailable') return closedResponse(gate.closed)
     const { message: error, viaApi } = chatFailure(new LocalError('unavailable'), false)
     return Response.json({ error, local: true, viaApi }, { status: 503 })
   }
-  const via: AiSource = path
-  if (via === 'api' && !aiConfigured())
-    return Response.json({ error: 'AI nie jest skonfigurowane na serwerze' }, { status: 503 })
-  if (via === 'api' && !(await budgetAllows(WORST_CASE.chatRound))) {
-    return Response.json(
-      { error: `limit AI na ten miesiąc (${MONTHLY_BUDGET_PLN} zł) wyczerpany` },
-      { status: 402 },
-    )
-  }
+  const { via } = gate
   // Jedna odpowiedź naraz: inaczej dwa pytania widziałyby historię bez siebie nawzajem.
   const busy = activeRun(tripId)
   if (busy)
