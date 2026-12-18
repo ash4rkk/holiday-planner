@@ -11,6 +11,7 @@ import {
   type CardSnapshot,
   cardLines,
   changeApplied,
+  changeStale,
   createCard,
   formatAmount,
   formatShortDate,
@@ -20,6 +21,7 @@ import {
   proposalCardInit,
   proposalText,
   readCards,
+  type StaleField,
   todayLocal,
   undoable,
   withoutAmounts,
@@ -466,6 +468,27 @@ function changeRows(change: CardChange, card: CardSnapshot): [string, string, st
   return rows
 }
 
+/** Ostrzeżenie przy nieaktualnej zmianie: co było przy propozycji, co jest teraz, co chce AI. */
+function StaleNote({ fields }: { fields: StaleField[] }) {
+  return (
+    <div className="mt-1 text-xs">
+      <p className="text-amber">● karta zmieniona po propozycji</p>
+      <ul className="mt-0.5 flex flex-col gap-0.5">
+        {fields.map((f, row) => (
+          // Etykiety się powtarzają (kilka linii).
+          <li key={row} className="flex gap-2">
+            <span className="w-14 shrink-0 text-subtle">{f.label}</span>
+            <span className="min-w-0 flex-1 break-words text-muted">
+              było {f.before} · teraz <span className="text-text">{f.now}</span> · AI chce{' '}
+              <span className="text-text">{f.wants}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 /** Zmiany istniejących kart od AI: „było → będzie”, a zmienia dopiero „zastosuj” (z „cofnij”). */
 function ChangeProposals({
   changes,
@@ -526,9 +549,10 @@ function ChangeProposals({
       const change = changes[i]
       if (!change || decisions[`c${i}`]) return false
       const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
-      return (
-        Boolean(card) && !changeApplied(change, card as CardSnapshot, cardLines(doc, change.cardId))
-      )
+      if (!card) return false
+      const lines = cardLines(doc, change.cardId)
+      // Nieaktualna (karta zmieniona po propozycji) tylko pojedynczo — osoba ma zobaczyć, co nadpisze.
+      return !changeApplied(change, card, lines) && !changeStale(change, card, lines).length
     })
   const previewed = (() => {
     const change = preview === null ? undefined : changes[preview]
@@ -537,16 +561,19 @@ function ChangeProposals({
     const state =
       decisions[`c${preview}`] ??
       (changeApplied(change, card, cardLines(doc, card.id)) ? ('applied' as const) : undefined)
-    return { i: preview, change, card, state }
+    const stale = state ? [] : changeStale(change, card, cardLines(doc, card.id))
+    return { i: preview, change, card, state, stale }
   })()
   return (
     <div className="mt-2 flex flex-col gap-1">
       {changes.map((change, i) => {
         const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
         if (!card) return null
+        const lines = cardLines(doc, card.id)
         const state =
           decisions[`c${i}`] ??
-          (changeApplied(change, card, cardLines(doc, card.id)) ? ('applied' as const) : undefined)
+          (changeApplied(change, card, lines) ? ('applied' as const) : undefined)
+        const stale = state ? [] : changeStale(change, card, lines)
         return (
           <section
             key={i}
@@ -582,6 +609,7 @@ function ChangeProposals({
                 ))}
               </ul>
             </div>
+            {stale.length > 0 && <StaleNote fields={stale} />}
             {failed.includes(i) && (
               <p className="mt-1 text-xs text-red">● nie udało się zapisać tej zmiany w karcie</p>
             )}
@@ -627,6 +655,7 @@ function ChangeProposals({
           lines={cardLines(doc, previewed.card.id)}
           rows={changeRows(previewed.change, previewed.card)}
           state={previewed.state}
+          warning={previewed.stale.length > 0 && <StaleNote fields={previewed.stale} />}
           onApply={() => apply([previewed.i])}
           onSkip={() => decide(`c${previewed.i}`, 'skipped')}
           onOpenCard={() => onOpenCard(previewed.card.id)}

@@ -74,6 +74,7 @@ export function ChangePreviewSheet({
   lines,
   rows,
   state,
+  warning,
   onApply,
   onSkip,
   onOpenCard,
@@ -86,6 +87,8 @@ export function ChangePreviewSheet({
   /** Wiersze „było → będzie” z czatu. */
   rows: [string, string, string][]
   state?: ProposalDecision
+  /** Ostrzeżenie nad przyciskami (np. karta zmieniona po propozycji). */
+  warning?: ReactNode
   onApply: () => void
   onSkip: () => void
   onOpenCard: () => void
@@ -193,6 +196,7 @@ export function ChangePreviewSheet({
         </div>
 
         <div className="shrink-0 border-t border-line px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {!state && warning}
           {state ? (
             <p className="flex min-h-11 items-center gap-1 text-xs text-subtle">
               {state === 'applied' && <Check className="size-3.5" aria-hidden="true" />}

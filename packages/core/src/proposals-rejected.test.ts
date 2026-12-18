@@ -121,7 +121,7 @@ describe('normalizeChanges: powody odrzuceń', () => {
       cards,
       trip,
     )
-    expect(changes).toEqual([{ cardId: plain, time: '10:00' }])
+    expect(changes).toEqual([{ cardId: plain, time: '10:00', before: { time: null } }])
     expect(rejected).toHaveLength(1)
   })
 
