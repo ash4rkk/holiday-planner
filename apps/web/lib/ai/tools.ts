@@ -98,10 +98,23 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
   strict: true,
   eager_input_streaming: true,
 }
+/** Kwota wskazana w `replace_amount` (stara albo nowa). */
+const AMOUNT_OBJECT = {
+  type: 'object',
+  properties: {
+    value: { type: 'number', description: 'kwota; przy widełkach dolna granica' },
+    max: nullable('number', 'górna granica widełek'),
+    currency: { type: 'string', description: 'kod ISO, np. EUR' },
+    per_person: { type: 'boolean', description: 'kwota na osobę (/os)' },
+  },
+  required: ['value', 'max', 'currency', 'per_person'],
+  additionalProperties: false,
+}
+
 export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
   name: 'propose_changes',
   description:
-    'Proponuje zmiany w istniejących kartach planu (godzina, dzień, czas trwania, status, miejsce, dopisek). Osoba widzi „było → będzie” i sama zatwierdza każdą zmianę. Pola bez zmiany: null. Najwyżej 8 zmian.',
+    'Proponuje zmiany w istniejących kartach (dzień, godzina, czas, koniec, przyjazd i cel transportu, status, miejsce, tytuł, linie treści, kwota, rezerwacja, typ, przypięcie, pominięcie, do pomysłów). Osoba widzi „było → będzie” i sama zatwierdza każdą zmianę. Pola bez zmiany: null. Kart nie usuwa. Najwyżej 8 zmian.',
   input_schema: {
     type: 'object',
     properties: {
@@ -113,8 +126,20 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
             card_id: { type: 'string', description: 'identyfikator karty z opisu wyjazdu' },
             reason: { type: 'string', description: 'krótko: dlaczego ta zmiana' },
             date: nullable('string', 'nowy dzień YYYY-MM-DD'),
-            time: nullable('string', 'nowa godzina HH:MM, czas lokalny miejsca'),
-            duration_min: nullable('number', 'nowy czas trwania w minutach'),
+            time: nullable(
+              'string',
+              'nowa godzina HH:MM, czas lokalny miejsca; "" = usuń godzinę; transport bez end_time: przyjazd przesuwa się o tyle samo',
+            ),
+            duration_min: nullable('number', 'nowy czas trwania w minutach; 0 = usuń'),
+            end_date: nullable(
+              'string',
+              'koniec YYYY-MM-DD: wymeldowanie z noclegu, przyjazd innego dnia',
+            ),
+            end_time: nullable(
+              'string',
+              'transport: nowa godzina przyjazdu HH:MM, czas lokalny celu',
+            ),
+            destination: nullable('string', 'transport: nowy cel — stacja lub lotnisko z miastem'),
             // anyOf, nie type: ['string', 'null'] + enum — tryb strict odrzuca wtedy cały schemat (400).
             status: {
               anyOf: [{ type: 'string', enum: ['missing', 'booked', 'none'] }, { type: 'null' }],
@@ -123,20 +148,70 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
             },
             place: nullable('string', 'nowa nazwa miejsca z miastem'),
             address: nullable('string', 'nowy pełny adres'),
-            append_text: nullable('string', 'dopisek na końcu treści karty, np. „bilety: <link>”'),
+            title: nullable('string', 'nowy tytuł karty (pierwsza linia treści), bez kwoty'),
+            replace_line: {
+              anyOf: [
+                {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { old: { type: 'string' }, new: { type: 'string' } },
+                    required: ['old', 'new'],
+                    additionalProperties: false,
+                  },
+                },
+                { type: 'null' },
+              ],
+              description:
+                'podmiana linii treści: old = cała istniejąca linia słowo w słowo, new = nowa linia ("" = usuń linię); linii z kwotą /+ nie ruszaj — kwota tylko przez replace_amount',
+            },
+            append_text: nullable('string', 'dopisek na końcu treści karty (bez kwoty /+)'),
             amount: nullable(
               'number',
               'kwota do dopisania, gdy karta jeszcze żadnej nie ma; przy widełkach dolna granica',
             ),
             amount_max: nullable('number', 'górna granica widełek kwoty'),
             currency: nullable('string', 'waluta kwoty, kod ISO (brak = PLN)'),
+            replace_amount: {
+              anyOf: [
+                {
+                  type: 'object',
+                  properties: { old: AMOUNT_OBJECT, new: AMOUNT_OBJECT },
+                  required: ['old', 'new'],
+                  additionalProperties: false,
+                },
+                { type: 'null' },
+              ],
+              description:
+                'zmiana kwoty, którą karta już ma: old = dokładnie ta kwota z opisu karty (wartość, waluta, na osobę), new = nowa',
+            },
+            needs_booking: {
+              type: ['boolean', 'null'],
+              description:
+                'true = trzeba kupić bilet lub zarezerwować, false = nie trzeba; null = bez zmiany (link czy termin dla rezerwacji, którą karta już ma, działa i bez tego)',
+            },
+            tickets_url: nullable('string', 'oficjalna strona kupna biletów lub rezerwacji'),
+            booking_by: nullable('string', 'do kiedy kupić lub zarezerwować, YYYY-MM-DD'),
+            booking_note: nullable('string', 'jedno zdanie o rezerwacji (np. „bagaż osobno”)'),
+            type: {
+              anyOf: [
+                { type: 'string', enum: ['stay', 'sight', 'food', 'transport', 'note'] },
+                { type: 'null' },
+              ],
+              description: 'nowy typ karty; z transportu na inny znika przyjazd i cel',
+            },
+            pinned: {
+              type: ['boolean', 'null'],
+              description: 'true = przypnij kartę, false = odepnij',
+            },
             to_ideas: {
               type: ['boolean', 'null'],
               description: 'true = zdejmij kartę z dnia i odłóż do pomysłów (bez daty i godziny)',
             },
             skip: {
               type: ['boolean', 'null'],
-              description: 'true = pomiń kartę w planie (zostaje w dniu, przekreślona)',
+              description:
+                'true = pomiń kartę w planie (zostaje w dniu, przekreślona), false = przywróć pominiętą',
             },
           },
           required: [
@@ -145,13 +220,25 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
             'date',
             'time',
             'duration_min',
+            'end_date',
+            'end_time',
+            'destination',
             'status',
             'place',
             'address',
+            'title',
+            'replace_line',
             'append_text',
             'amount',
             'amount_max',
             'currency',
+            'replace_amount',
+            'needs_booking',
+            'tickets_url',
+            'booking_by',
+            'booking_note',
+            'type',
+            'pinned',
             'to_ideas',
             'skip',
           ],
@@ -163,7 +250,7 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
     additionalProperties: false,
   },
   // Bez strict: API dopuszcza najwyżej 16 pól z unią typów (nullable/anyOf) we wszystkich narzędziach
-  // strict razem — propose_cards ma ich 14 (zapas: 2), z tymi 7 byłoby 21 i każde pytanie kończyłoby się 400.
+  // strict razem — propose_cards ma ich 14 (zapas: 2), z polami tego narzędzia (ponad 20) przekroczyłoby limit i każde pytanie kończyłoby się 400.
   // normalizeChanges i tak sprawdza każde pole.
 }
 

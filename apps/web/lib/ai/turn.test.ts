@@ -4,6 +4,8 @@ import {
   bookingTodo,
   type CardChange,
   type CardSnapshot,
+  cardLines,
+  changeApplied,
   createCard,
   normalizeChanges,
   normalizePlaceChecks,
@@ -259,5 +261,69 @@ describe('tura czatu: odrzucenia wracają do modelu', () => {
       '- miejsce 1, pole card_id: nie ma takiej karty',
     )
     expect(changesResult(2, [])).not.toContain('Odrzucone')
+  })
+})
+
+describe('tura czatu: podmiana kwoty i linii', () => {
+  it('„bilet podrożał do 25 EUR” i „kod rezerwacji XYZ789” zmieniają tylko wskazane miejsca', () => {
+    const doc = new Y.Doc()
+    const id = createCard(
+      doc,
+      { type: 'sight', date: '2026-12-29', time: '10:00' },
+      new Date(),
+      'Rejs po Dunaju\nbilet /+20 EUR/os\nkod rezerwacji: ABC123',
+    )
+    const item = full(
+      {
+        card_id: `card:${id}`,
+        reason: 'nowa cena i kod',
+        replace_amount: {
+          old: { value: 20, max: null, currency: 'EUR', per_person: true },
+          new: { value: 25, max: null, currency: 'EUR', per_person: true },
+        },
+        replace_line: [{ old: 'kod rezerwacji: ABC123', new: 'kod rezerwacji: XYZ789' }],
+        title: 'Rejs wieczorny po Dunaju',
+      },
+      PROPOSE_CHANGES,
+      'changes',
+    )
+    expect(hasAllFields(PROPOSE_CHANGES, 'changes', item)).toEqual([])
+    const { changes, rejected } = normalizeChanges({ changes: [item] }, readCards(doc), trip, {
+      lines: (cardId) => cardLines(doc, cardId),
+    })
+    expect(rejected).toEqual([])
+    expect(changesResult(changes.length, rejected)).not.toContain('Odrzucone')
+    for (const change of changes) applyCardChange(doc, change, readCards(doc))
+    expect(cardLines(doc, id)).toEqual([
+      'Rejs wieczorny po Dunaju',
+      'bilet /+25 EUR/os',
+      'kod rezerwacji: XYZ789',
+    ])
+    const card = readCards(doc)[0] as CardSnapshot
+    expect(card.amounts).toEqual([{ value: 25, currency: 'EUR', perPerson: true }])
+    expect(changeApplied(changes[0] as CardChange, card, cardLines(doc, id))).toBe(true)
+  })
+
+  it('schemat propose_changes ma nowe pola', () => {
+    const items = (
+      PROPOSE_CHANGES.input_schema as {
+        properties: { changes: { items: { properties: object } } }
+      }
+    ).properties.changes.items
+    for (const key of [
+      'replace_amount',
+      'title',
+      'replace_line',
+      'end_date',
+      'end_time',
+      'destination',
+      'needs_booking',
+      'tickets_url',
+      'booking_by',
+      'booking_note',
+      'type',
+      'pinned',
+    ])
+      expect(Object.keys(items.properties)).toContain(key)
   })
 })

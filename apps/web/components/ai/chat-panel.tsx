@@ -22,6 +22,7 @@ import {
   readCards,
   todayLocal,
   undoable,
+  withoutAmounts,
 } from '@planer/core'
 import { Check, History, Plus, Send, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
@@ -408,12 +409,41 @@ function changeRows(change: CardChange, card: CardSnapshot): [string, string, st
       card.date ? formatShortDate(card.date) : 'bez dnia',
       formatShortDate(change.date),
     ])
-  if (change.time) rows.push(['godzina', card.time ?? '—', change.time])
-  if (change.durationMin)
+  if (change.time !== undefined)
+    rows.push(['godzina', card.time ?? '—', change.time ?? 'bez godziny'])
+  if (change.durationMin !== undefined)
     rows.push([
       'czas',
       card.durationMin ? `${card.durationMin} min` : '—',
-      `${change.durationMin} min`,
+      change.durationMin ? `${change.durationMin} min` : 'bez czasu',
+    ])
+  if (change.endDate)
+    rows.push([
+      'koniec',
+      card.endDate ? formatShortDate(card.endDate) : '—',
+      formatShortDate(change.endDate),
+    ])
+  if (change.endTime) rows.push(['przyjazd', card.endTime ?? '—', change.endTime])
+  const destination = change.destination?.name ?? change.destinationName
+  if (destination) rows.push(['cel', card.destination?.name ?? '—', destination])
+  if (change.type) {
+    rows.push(['typ', CARD_TYPE_LABELS[card.type], CARD_TYPE_LABELS[change.type]])
+    // Z transportu na inny typ: przyjazd i cel znikają — osoba ma to widzieć przed „zastosuj”.
+    if (card.type === 'transport' && change.type !== 'transport') {
+      if (card.endTime) rows.push(['przyjazd', card.endTime, 'bez przyjazdu'])
+      if (card.destination?.name) rows.push(['cel', card.destination.name, 'bez celu'])
+    }
+  }
+  if (change.pinned !== undefined)
+    rows.push(['przypięta', card.pinned ? 'tak' : 'nie', change.pinned ? 'tak' : 'nie'])
+  if (change.title) rows.push(['tytuł', withoutAmounts(card.title), change.title])
+  for (const line of change.replaceLines ?? [])
+    rows.push(['linia', line.old, line.new || 'usunięta'])
+  if (change.replaceAmount)
+    rows.push([
+      'kwota',
+      formatAmount(change.replaceAmount.old),
+      formatAmount(change.replaceAmount.new),
     ])
   if (change.status !== undefined) rows.push(['status', status(card.status), status(change.status)])
   if (change.location)
@@ -444,6 +474,7 @@ function changeRows(change: CardChange, card: CardSnapshot): [string, string, st
         .join(' · '),
     ])
   if (change.skip) rows.push(['pominięta', '', 'tak'])
+  if (change.skip === false) rows.push(['pominięta', 'tak', 'nie — wraca do planu'])
   if (change.appendText) rows.push(['dopisek', '', change.appendText])
   return rows
 }
@@ -538,8 +569,9 @@ function ChangeProposals({
             </p>
             {change.reason && <p className="text-xs text-subtle">{change.reason}</p>}
             <ul className="mt-1 flex flex-col gap-0.5 text-xs">
-              {changeRows(change, card).map(([label, before, after]) => (
-                <li key={label} className="flex gap-2">
+              {changeRows(change, card).map(([label, before, after], row) => (
+                // Etykiety się powtarzają (kilka linii, „dzień” i „do pomysłów”).
+                <li key={row} className="flex gap-2">
                   <span className="w-14 shrink-0 text-subtle">{label}</span>
                   <span className="min-w-0 flex-1 break-words">
                     {before && <span className="text-subtle line-through">{before}</span>}

@@ -49,7 +49,11 @@ describe('normalizeChanges: powody odrzuceń', () => {
   it('karta ma już kwotę', () => {
     const { cards, priced } = setup()
     const { rejected } = normalizeChanges({ changes: [{ card_id: priced, amount: 300 }] }, cards)
-    expect(rejected).toContainEqual({ index: 0, field: 'amount', reason: 'karta ma już kwotę' })
+    expect(rejected).toContainEqual({
+      index: 0,
+      field: 'amount',
+      reason: 'karta ma już kwotę — zmień ją polem replace_amount',
+    })
   })
 
   it('zły format godziny, daty, czasu trwania, statusu i waluty', () => {

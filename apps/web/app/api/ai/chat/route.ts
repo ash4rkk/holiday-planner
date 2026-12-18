@@ -2,6 +2,7 @@ import {
   type CardChange,
   type CardLocation,
   type CardProposal,
+  cardLines,
   decisionsNote,
   normalizeChanges,
   normalizePlaceChecks,
@@ -349,9 +350,14 @@ export async function POST(request: Request) {
         return { content: placeChecksResult(changes.length, rejected) }
       }
       if (name === 'propose_changes') {
-        const { changes, rejected } = normalizeChanges(input, readCards(doc), t)
         const current = readCards(doc)
+        const { changes, rejected } = normalizeChanges(input, current, t, {
+          lines: (id) => cardLines(doc, id),
+        })
         for (const change of changes) {
+          // Cel transportu geokodowany jak miejsce nowej karty.
+          const destination = change.destinationName && (await locate(change.destinationName))
+          if (destination) change.destination = destination
           if (!change.place && !change.address) continue
           // Sam adres (bez nowej nazwy): nazwa zostaje ta z karty, inaczej adres stałby się
           // nazwą miejsca („Bastion Rybacki” → „Szentháromság tér 5…”).
