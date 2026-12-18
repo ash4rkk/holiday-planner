@@ -259,6 +259,8 @@ else
   note "wygenerowany: openssl rand -hex 32"
 fi
 write_env LOCAL_CLAUDE_SECRET "$secret"
+# Plik mógł zostać po testach lokalnych (http://localhost:3000) — pośrednik łączyłby się z komputerem.
+write_env PLANER_URL "https://planer.wiergowsky.com"
 say "Teraz ten sam sekret trafi do /srv/planer/.env (podmiana linii, sekret przez stdin):"
 say "  ssh server '… /srv/planer/.env'"
 if confirm "Zapisać na serwerze?"; then
