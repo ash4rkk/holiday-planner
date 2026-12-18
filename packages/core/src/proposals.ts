@@ -691,7 +691,7 @@ function bookingOf(
 }
 
 /** Linia treści z kwotą `old` podmienioną na `next` albo undefined, gdy nie ma jej dokładnie raz. */
-function lineWithAmount(lines: string[], old: Amount, next: Amount) {
+export function lineWithAmount(lines: string[], old: Amount, next: Amount) {
   const hits = lines.flatMap((line) =>
     amountSpans(line)
       .filter((s) => sameAmount(s.amount, old))
