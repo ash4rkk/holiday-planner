@@ -7,7 +7,7 @@ import {
   cardLines,
   changeApplied,
   createCard,
-  forAll,
+  forTravelers,
   normalizeChanges,
   normalizePlaceChecks,
   normalizeProposals,
@@ -118,7 +118,7 @@ describe('tura czatu: kwota na osobę', () => {
     createCard(doc, { type: 'sight' }, new Date(), text)
     const [saved] = readCards(doc)[0]?.amounts ?? []
     expect(saved).toEqual({ value: 15, currency: 'EUR', perPerson: true })
-    expect(forAll(saved as never, 2)).toEqual({ value: 30, currency: 'EUR' })
+    expect(forTravelers(saved as never, 2)).toEqual({ value: 30, currency: 'EUR' })
   })
 
   it('nocleg z propose_cards bez per_person jest za całość', () => {

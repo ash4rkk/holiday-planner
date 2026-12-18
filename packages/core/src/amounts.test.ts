@@ -68,6 +68,7 @@ describe('sumy', () => {
       rate,
       '2027-07-20',
       'EUR',
+      2,
     )
     expect(t).toEqual({
       pln: 510,
@@ -104,6 +105,7 @@ describe('spendingByDay', () => {
       rate,
       '2027-07-05',
       ['2027-07-01', '2027-07-02'],
+      2,
     )
     expect(days).toEqual([45, 0])
   })
@@ -189,6 +191,7 @@ describe('widełki', () => {
       rate,
       '2027-07-01',
       'EUR',
+      2,
     )
     expect(t).toEqual({
       pln: 45,
@@ -214,6 +217,7 @@ describe('widełki', () => {
         rate,
         '2027-07-01',
         ['2027-07-01'],
+        2,
       ),
     ).toEqual([150])
   })

@@ -258,7 +258,7 @@ describe('do pomysłów i pomijanie', () => {
     expect(computeReminders(cards, 'x', 'Europe/Rome').map((r) => r.title)).toEqual([
       'Kolacja /+30€',
     ])
-    expect(totals(cards, () => 4, '2027-07-14', 'EUR').main?.value).toBe(30)
+    expect(totals(cards, () => 4, '2027-07-14', 'EUR', 2).main?.value).toBe(30)
   })
 })
 
@@ -319,7 +319,7 @@ describe('pola z dokumentu bez typu (BUGS.md #15)', () => {
     doc.getMap<Y.Map<unknown>>('attachments').set('f2', new Y.Map<unknown>())
     expect(() => groupCardsByDay(readCards(doc))).not.toThrow()
     expect(() => readAttachments(doc)).not.toThrow()
-    expect(() => exportModel(doc, { title: 'x', currencies: [] })).not.toThrow()
+    expect(() => exportModel(doc, { title: 'x', currencies: [], travelers: 2 })).not.toThrow()
     expect(readCards(doc).find((c) => c.id === a)?.time).toBeUndefined()
     const { spanMin, placeLine } = await import('./cards')
     const transport = readCards(doc).find((c) => c.id === b) as CardSnapshot
