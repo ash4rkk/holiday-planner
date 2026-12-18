@@ -41,6 +41,11 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
               'string',
               'transport: HH:MM przyjazdu, czas lokalny celu; inne typy — null',
             ),
+            end_date: {
+              type: 'string',
+              description:
+                'YYYY-MM-DD: nocleg — dzień wymeldowania, nocny przejazd — dzień przyjazdu; inaczej pusty tekst',
+            },
             duration_min: nullable('number', 'czas trwania w minutach'),
             place: nullable(
               'string',
@@ -64,6 +69,11 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
               type: ['boolean', 'null'],
               description: 'trzeba kupić bilet lub zarezerwować',
             },
+            booking_by: {
+              type: 'string',
+              description:
+                'YYYY-MM-DD: do kiedy kupić bilet lub zarezerwować, gdy strona podaje termin; inaczej pusty tekst',
+            },
             variant_of: nullable(
               'string',
               'id istniejącej karty, której ta propozycja jest zamiennikiem (np. plan B na deszcz); inaczej null',
@@ -75,6 +85,7 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
             'date',
             'time',
             'end_time',
+            'end_date',
             'duration_min',
             'place',
             'destination',
@@ -86,6 +97,7 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
             'notes',
             'tickets_url',
             'needs_booking',
+            'booking_by',
             'variant_of',
           ],
           additionalProperties: false,
@@ -250,7 +262,8 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
     additionalProperties: false,
   },
   // Bez strict: API dopuszcza najwyżej 16 pól z unią typów (nullable/anyOf) we wszystkich narzędziach
-  // strict razem — propose_cards ma ich 14 (zapas: 2), z polami tego narzędzia (ponad 20) przekroczyłoby limit i każde pytanie kończyłoby się 400.
+  // strict razem — propose_cards ma ich 15 (zapas: 1, dlatego jego nowe pola to zwykły tekst, pusty
+  // = brak), a to narzędzie ma ich ponad 20 — każde pytanie kończyłoby się 400.
   // normalizeChanges i tak sprawdza każde pole.
 }
 

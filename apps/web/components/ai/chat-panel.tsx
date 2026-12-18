@@ -2,7 +2,6 @@
 
 import {
   type AiSource,
-  addDays,
   addVariant,
   applyCardChange,
   CARD_STATUS_LABELS,
@@ -18,6 +17,7 @@ import {
   matchingCard,
   openingSummary,
   type ProposalDecision,
+  proposalCardInit,
   proposalText,
   readCards,
   todayLocal,
@@ -203,31 +203,12 @@ function Proposals({
   const { doc } = useTrip()
   const existing = useCards()
   const create = (card: CardProposal, target: 'idea' | 'plan') => {
-    const { type, date, time, endTime, durationMin, location, destination, address, booking } = card
-    const planned = target === 'plan'
     // Zamiennik (plan B): wariant istniejącej karty — dzień i godzinę bierze z niej.
     const main =
-      planned && card.variantOf
+      target === 'plan' && card.variantOf
         ? existing.find((c) => c.id === card.variantOf && !c.deletedAt)
         : undefined
-    const id = createCard(
-      doc,
-      {
-        type,
-        ...(planned && date && { date }),
-        ...(planned && time && { time }),
-        ...(planned && endTime && { endTime }),
-        // Przyjazd „przed” odjazdem to nocny przejazd: następny dzień.
-        ...(planned && date && time && endTime && endTime < time && { endDate: addDays(date, 1) }),
-        ...(durationMin && !endTime && { durationMin }),
-        ...(destination && { destination }),
-        // Starsze propozycje (sprzed pola adresu) mają adres tylko w polu propozycji.
-        ...(location && { location: { ...location, ...(address && { address }) } }),
-        ...(booking && { status: 'missing' as const }),
-      },
-      new Date(),
-      proposalText(card),
-    )
+    const id = createCard(doc, proposalCardInit(card, target), new Date(), proposalText(card))
     if (main) addVariant(doc, id, main.id)
   }
   // Dodanie od razu, z „cofnij” jak w reszcie planu; cofnięcie zdejmuje też decyzję.
@@ -260,7 +241,10 @@ function Proposals({
         const state = decisions[`p${i}`]
         const twin = state ? undefined : matchingCard(card, existing)
         const meta = [
-          card.date && formatShortDate(card.date),
+          card.date &&
+            (card.endDate && card.endDate !== card.date
+              ? `${formatShortDate(card.date)} – ${formatShortDate(card.endDate)}`
+              : formatShortDate(card.date)),
           card.time,
           card.location?.name,
           card.amount && formatAmount(card.amount),
@@ -319,7 +303,9 @@ function Proposals({
                 )}
                 {card.booking && (
                   <span className="rounded-full border border-amber/40 px-2 py-0.5 text-2xs text-amber">
-                    do rezerwacji
+                    {card.bookingBy
+                      ? `bilety do ${formatShortDate(card.bookingBy)}`
+                      : 'do rezerwacji'}
                   </span>
                 )}
                 {!onMap && (

@@ -42,6 +42,8 @@ export type CardProposal = {
   time?: string
   /** Transport: godzina przyjazdu (czas lokalny celu). */
   endTime?: string
+  /** Nocleg: dzień wymeldowania; nocny przejazd: dzień przyjazdu. W datach wyjazdu, nie przed `date`. */
+  endDate?: string
   durationMin?: number
   place?: string
   /** Transport: stacja lub lotnisko przyjazdu z miastem (do geokodowania). */
@@ -60,6 +62,8 @@ export type CardProposal = {
   ticketsUrl?: string
   /** Trzeba kupić bilet albo zarezerwować — karta dostaje status „do rezerwacji”. */
   booking?: boolean
+  /** Do kiedy kupić bilet albo zarezerwować (YYYY-MM-DD). */
+  bookingBy?: string
   /** Zamiennik istniejącej karty (np. plan B na deszcz) — dodawany jako jej wariant. */
   variantOf?: string
 }
@@ -219,6 +223,21 @@ export function normalizeProposals(
       else if (transport && time) endTime = c.end_time
       else fail('end_time', 'przyjazd tylko dla transportu z dniem i godziną odjazdu')
     }
+    let endDate: string | undefined
+    if (given(c.end_date)) {
+      if (!isIsoDate(c.end_date)) fail('end_date', REASON.date)
+      else if (type !== 'stay' && !transport)
+        fail('end_date', 'koniec tylko dla noclegu i przejazdu')
+      else if (!date) fail('end_date', 'koniec bez dnia początku')
+      else if (c.end_date < date) fail('end_date', 'koniec przed początkiem')
+      else if (!inTrip(c.end_date, trip)) fail('end_date', outsideTrip(trip))
+      else endDate = c.end_date
+    }
+    let bookingBy: string | undefined
+    if (given(c.booking_by)) {
+      if (isIsoDate(c.booking_by)) bookingBy = c.booking_by
+      else fail('booking_by', REASON.date)
+    }
     let variantOf: string | undefined
     if (given(c.variant_of)) {
       if (typeof c.variant_of === 'string' && /^[\w-]{4,40}$/.test(c.variant_of))
@@ -232,6 +251,7 @@ export function normalizeProposals(
         ...(date && { date }),
         ...(time && { time }),
         ...(endTime && { endTime }),
+        ...(endDate && { endDate }),
         ...(duration && { durationMin: duration }),
         ...(place && { place }),
         ...(destinationName && { destinationName }),
@@ -241,6 +261,7 @@ export function normalizeProposals(
         ...(notes && { notes }),
         ...(ticketsUrl && { ticketsUrl }),
         ...(c.needs_booking === true && { booking: true }),
+        ...(bookingBy && { bookingBy }),
         ...(variantOf && { variantOf }),
       },
     ]
@@ -265,6 +286,43 @@ export function rejectionsNote(noun: string, rejected: Rejection[]): string {
 function inTrip(date: string, trip: { startDate?: string | null; endDate?: string | null }) {
   if (!trip.startDate) return true
   return date >= trip.startDate && date <= (trip.endDate ?? trip.startDate)
+}
+
+/**
+ * Pola nowej karty z propozycji (do `createCard`, treść osobno z `proposalText`). Do pomysłów bez
+ * dnia, godzin i końca; rezerwacja zostaje w obu przypadkach — z kasą i terminem, więc karta od razu
+ * ma przycisk do biletów i przypomnienie przed terminem.
+ */
+export function proposalCardInit(
+  card: CardProposal,
+  target: 'idea' | 'plan',
+  now = new Date(),
+): { type: CardType } & Partial<EditableCardFields> {
+  const { type, date, time, endTime, durationMin, location, destination, address } = card
+  const planned = target === 'plan'
+  // Starsze propozycje (sprzed `end_date`): przyjazd „przed” odjazdem to nocny przejazd.
+  const endDate =
+    card.endDate ?? (date && time && endTime && endTime < time ? addDays(date, 1) : undefined)
+  const booking: Booking | undefined = card.booking
+    ? {
+        required: true,
+        ...(card.ticketsUrl && { url: card.ticketsUrl }),
+        ...(card.bookingBy && { by: card.bookingBy }),
+        checkedAt: now.toISOString(),
+      }
+    : undefined
+  return {
+    type,
+    ...(planned && date && { date }),
+    ...(planned && date && time && { time }),
+    ...(planned && date && time && endTime && { endTime }),
+    ...(planned && date && endDate && { endDate }),
+    ...(durationMin && !endTime && { durationMin }),
+    ...(destination && { destination }),
+    // Starsze propozycje (sprzed pola adresu) mają adres tylko w polu propozycji.
+    ...(location && { location: { ...location, ...(address && { address }) } }),
+    ...(booking && { booking, status: 'missing' as const }),
+  }
 }
 
 const plain = (text: string) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim()
