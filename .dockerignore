@@ -4,3 +4,6 @@
 .env
 .env.*
 !.env.example
+# Lokalny Claude chodzi na komputerze, nie na serwerze. Bez tego pnpm w kontenerze widzi pakiet
+# bez zależności (deps ich nie instaluje) i przed każdym `pnpm run` próbuje `pnpm install` → EACCES.
+apps/claude-bridge
