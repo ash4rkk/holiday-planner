@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { parseAmounts } from './amounts'
 import { attachFile, readAttachments } from './attachments'
+import { bookingTodo } from './booking'
 import type { CardSnapshot } from './cards'
 import {
   amountSyntax,
@@ -16,6 +17,7 @@ import {
   normalizeChanges,
   normalizePlaceChecks,
   normalizeProposals,
+  proposalCardInit,
   proposalsSummary,
   proposalText,
 } from './proposals'
@@ -540,6 +542,119 @@ describe('amountSyntax', () => {
     expect(parseAmounts(amountSyntax(amount))).toEqual([amount])
     expect(parseAmounts(amountSyntax({ value: 45, currency: 'PLN', perPerson: true }))).toEqual([
       { value: 45, currency: 'PLN', perPerson: true },
+    ])
+  })
+})
+
+describe('propozycje: koniec noclegu i termin rezerwacji', () => {
+  const trip = { startDate: '2027-05-10', endDate: '2027-05-16' }
+  const run = (card: object) => normalizeProposals({ cards: [card] }, trip)
+
+  it('nocleg z końcem w datach wyjazdu', () => {
+    const { cards, rejected } = run({
+      type: 'stay',
+      title: 'Hotel',
+      date: '2027-05-12',
+      end_date: '2027-05-15',
+    })
+    expect(cards[0]).toMatchObject({ date: '2027-05-12', endDate: '2027-05-15' })
+    expect(rejected).toEqual([])
+  })
+
+  it('pusty end_date to brak, zły koniec odrzucony z powodem', () => {
+    expect(run({ type: 'stay', title: 'H', date: '2027-05-12', end_date: '' })).toEqual({
+      cards: [{ type: 'stay', title: 'H', date: '2027-05-12' }],
+      rejected: [],
+    })
+    const before = run({ type: 'stay', title: 'H', date: '2027-05-12', end_date: '2027-05-11' })
+    expect(before.cards[0]?.endDate).toBeUndefined()
+    expect(before.rejected).toEqual([
+      { index: 0, field: 'end_date', reason: 'koniec przed początkiem' },
+    ])
+    const outside = run({ type: 'stay', title: 'H', date: '2027-05-12', end_date: '2027-05-20' })
+    expect(outside.cards[0]?.endDate).toBeUndefined()
+    expect(outside.rejected[0]).toMatchObject({ field: 'end_date' })
+    const noDay = run({ type: 'stay', title: 'H', end_date: '2027-05-14' })
+    expect(noDay.cards[0]?.endDate).toBeUndefined()
+    expect(noDay.rejected[0]).toMatchObject({ field: 'end_date' })
+    const sight = run({ type: 'sight', title: 'M', date: '2027-05-12', end_date: '2027-05-13' })
+    expect(sight.cards[0]?.endDate).toBeUndefined()
+    expect(sight.rejected[0]).toMatchObject({ field: 'end_date' })
+  })
+
+  it('nocny przejazd: koniec następnego dnia', () => {
+    const { cards } = run({
+      type: 'transport',
+      title: 'Nocny pociąg',
+      date: '2027-05-12',
+      time: '22:10',
+      end_time: '07:40',
+      end_date: '2027-05-13',
+    })
+    expect(cards[0]).toMatchObject({ endDate: '2027-05-13', endTime: '07:40' })
+  })
+
+  it('karta z propozycji ma rezerwację z kasą i terminem, nocleg z końcem', () => {
+    const [p] = run({
+      type: 'stay',
+      title: 'Hotel Gellért',
+      date: '2027-05-12',
+      end_date: '2027-05-15',
+      tickets_url: 'https://hotel.example/book',
+      needs_booking: true,
+      booking_by: '2027-04-30',
+    }).cards
+    const now = new Date('2027-04-01T10:00:00Z')
+    const doc = new Y.Doc()
+    createCard(doc, proposalCardInit(p as CardProposal, 'plan', now), now, 'Hotel Gellért')
+    const card = readCards(doc)[0] as CardSnapshot
+    expect(card).toMatchObject({ date: '2027-05-12', endDate: '2027-05-15', status: 'missing' })
+    expect(card.booking).toEqual({
+      required: true,
+      url: 'https://hotel.example/book',
+      by: '2027-04-30',
+      checkedAt: now.toISOString(),
+    })
+    expect(bookingTodo(card, '2027-04-10')?.label).toBe('bilety do 30 kwi')
+  })
+
+  it('do pomysłów: bez dnia i końca, rezerwacja zostaje', () => {
+    const init = proposalCardInit(
+      {
+        type: 'stay',
+        title: 'H',
+        date: '2027-05-12',
+        endDate: '2027-05-15',
+        booking: true,
+        bookingBy: '2027-04-30',
+      },
+      'idea',
+      new Date('2027-04-01T10:00:00Z'),
+    )
+    expect(init.date).toBeUndefined()
+    expect(init.endDate).toBeUndefined()
+    expect(init.booking).toMatchObject({ required: true, by: '2027-04-30' })
+  })
+
+  it('starsza propozycja: przyjazd przed odjazdem = następny dzień', () => {
+    const init = proposalCardInit(
+      { type: 'transport', title: 'Pociąg', date: '2027-05-12', time: '22:10', endTime: '07:40' },
+      'plan',
+    )
+    expect(init.endDate).toBe('2027-05-13')
+    expect(init.booking).toBeUndefined()
+    expect(init.status).toBeUndefined()
+  })
+
+  it('termin rezerwacji: data, pusta = brak, zła odrzucona', () => {
+    expect(
+      run({ title: 'A', needs_booking: true, booking_by: '2027-04-30' }).cards[0],
+    ).toMatchObject({ booking: true, bookingBy: '2027-04-30' })
+    expect(run({ title: 'A', booking_by: '' }).cards[0]?.bookingBy).toBeUndefined()
+    const bad = run({ title: 'A', needs_booking: true, booking_by: 'koniec kwietnia' })
+    expect(bad.cards[0]?.bookingBy).toBeUndefined()
+    expect(bad.rejected).toEqual([
+      { index: 0, field: 'booking_by', reason: 'data w formacie RRRR-MM-DD' },
     ])
   })
 })
