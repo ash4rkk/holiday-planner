@@ -378,8 +378,11 @@ function Greeting({
         <div className="min-w-0 flex-1">
           <p className="text-xl font-bold">
             <span className="sr-only">cześć, </span>
-            <GreetingWord country={country} />
-            {', '}
+            {/* Słowo z przecinkiem razem: słowo to inline-block, więc bez tego przecinek
+                potrafił spaść do nowej linii. */}
+            <span className="whitespace-nowrap">
+              <GreetingWord country={country} />,
+            </span>{' '}
             {name}
           </p>
           <p className="mt-1 text-sm text-muted">{status}</p>

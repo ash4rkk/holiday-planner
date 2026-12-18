@@ -130,7 +130,11 @@ export function useTotals(cards: CardSnapshot[], mainCurrency: string, travelers
   )
 }
 
-/** „1 230 zł · ≈ 285 € · na osobę: 615 zł” — zero kwot = nic. */
+/**
+ * „1 230 zł · ≈ 285 €” — zero kwot = nic. Przy więcej niż jednej osobie suma przechodzi na przemian
+ * w kwotę na osobę („615 zł / os.”) tym samym zegarem, co waluty kart (`.flip`: jedna komórka
+ * siatki, więc wiersz nie skacze).
+ */
 export function TotalsText({
   cards,
   mainCurrency,
@@ -139,34 +143,42 @@ export function TotalsText({
 }: {
   cards: CardSnapshot[]
   mainCurrency: string
-  /** Podróżni wyjazdu; przy więcej niż jednej osobie dochodzi „na osobę”. */
+  /** Podróżni wyjazdu; przy więcej niż jednej osobie suma przeplata się z kwotą na osobę. */
   travelers: number
   className?: string
 }) {
   const t = useTotals(cards, mainCurrency, travelers)
   const pln = useAnimatedNumber(t.pln)
   const main = useAnimatedNumber(t.main?.value ?? 0)
+  const showPerPerson = useCurrencyFlip()
   const any = cards.some((c) => !c.deletedAt && c.amounts?.length)
   if (!any) return null
   // Widełki pokazujemy bez animacji: dwie granice dochodzące osobno tylko rozpraszają.
   const range = t.plnMax !== undefined
+  const total =
+    t.pln > 0 &&
+    formatAmount({
+      value: range ? t.pln : pln,
+      currency: 'PLN',
+      ...(range && { max: t.plnMax }),
+    })
+  const each =
+    total && travelers > 1 && formatAmount({ ...perPersonOf(t, travelers), perPerson: true })
+  const rest = [
+    t.main && t.main.value > 0 && `≈ ${formatAmount(range ? t.main : { ...t.main, value: main })}`,
+    ...t.unconverted.map((a) => `+ ${formatAmount(a)} (bez kursu)`),
+  ].filter(Boolean)
   return (
     <span className={cx('font-bold tabular-nums', className)}>
-      {[
-        t.pln > 0 &&
-          formatAmount({
-            value: range ? t.pln : pln,
-            currency: 'PLN',
-            ...(range && { max: t.plnMax }),
-          }),
-        t.main &&
-          t.main.value > 0 &&
-          `≈ ${formatAmount(range ? t.main : { ...t.main, value: main })}`,
-        travelers > 1 && t.pln > 0 && `na osobę: ${formatAmount(perPersonOf(t, travelers))}`,
-        ...t.unconverted.map((a) => `+ ${formatAmount(a)} (bez kursu)`),
-      ]
-        .filter(Boolean)
-        .join(' · ')}
+      {each ? (
+        <span className="flip justify-items-end" title={`${total} · ${each}`}>
+          <span aria-hidden={showPerPerson}>{total}</span>
+          <span aria-hidden={!showPerPerson}>{each}</span>
+        </span>
+      ) : (
+        total
+      )}
+      {rest.length > 0 && `${total ? ' · ' : ''}${rest.join(' · ')}`}
     </span>
   )
 }
