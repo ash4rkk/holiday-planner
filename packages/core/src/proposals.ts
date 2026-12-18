@@ -17,6 +17,7 @@ import {
   type CardType,
   type EditableCardFields,
 } from './cards'
+import { type ChangeBefore, changeBefore } from './change-stale'
 import { addDays, daysBetween, isIsoDate, isIsoTime } from './dates'
 import { type OpeningHours, parseOpening, parseSpans } from './opening'
 import {
@@ -452,6 +453,11 @@ export type CardChange = {
   /** Nowy typ; z transportu na inny znika przyjazd, koniec z przyjazdu i cel. */
   type?: CardType
   pinned?: boolean
+  /**
+   * Stan „było” zmienianych pól z chwili propozycji (`changeStale` wykrywa po nim ręczne poprawki).
+   * Stare zapisane zmiany go nie mają.
+   */
+  before?: ChangeBefore
 }
 
 const MAX_CHANGES = 8
@@ -579,7 +585,7 @@ export function normalizeChanges(
     }
     if (c.skip === false && !card.skipped) fail('skip', 'karta nie jest pominięta')
     const fields = Object.keys(change).filter((k) => k !== 'cardId' && k !== 'reason')
-    if (fields.length) return [change]
+    if (fields.length) return [{ ...change, before: changeBefore(change, card) }]
     // Gdy pola odpadły z powodem, ten powód wystarczy; inaczej model nie przysłał niczego.
     if (!rejected.some((r) => r.index === index)) fail('', 'zmiana bez żadnego pola do zmiany')
     return []
@@ -759,6 +765,7 @@ export function normalizePlaceChecks(
         ...(booking && { booking }),
         ...(booking?.required && card.status !== 'booked' && { status: 'missing' as const }),
         reason: `${reason} ze strony obiektu`,
+        before: changeBefore({ cardId, opening, booking }, card),
       },
     ]
   })

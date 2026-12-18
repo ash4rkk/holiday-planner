@@ -256,7 +256,7 @@ describe('normalizeChanges — status spoza listy (BUGS.md #9)', () => {
       },
       readCards(doc),
     ).changes
-    expect(changes).toEqual([{ cardId: id, time: '10:00' }])
+    expect(changes).toEqual([{ cardId: id, time: '10:00', before: { time: null } }])
   })
 })
 
