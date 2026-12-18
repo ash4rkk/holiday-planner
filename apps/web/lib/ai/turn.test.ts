@@ -7,6 +7,7 @@ import {
   cardLines,
   changeApplied,
   createCard,
+  forAll,
   normalizeChanges,
   normalizePlaceChecks,
   normalizeProposals,
@@ -86,6 +87,81 @@ describe('tura czatu: propozycja karty z widełkami', () => {
     ])
     // Link do biletów i status „do rezerwacji” nie zostają w kwotach ani w tytule.
     expect(saved?.title).toBe('Parlament Węgierski')
+  })
+})
+
+describe('tura czatu: kwota na osobę', () => {
+  it('oba narzędzia żądają pola per_person', () => {
+    expect(requiredItemFields(PROPOSE_CARDS, 'cards')).toContain('per_person')
+    expect(requiredItemFields(PROPOSE_CHANGES, 'changes')).toContain('per_person')
+  })
+
+  it('bilet z propose_cards na osobę trafia do treści jako /os i mnoży się przez podróżnych', () => {
+    const card = full(
+      {
+        type: 'sight',
+        title: 'Rejs po Dunaju',
+        amount: 15,
+        currency: 'EUR',
+        per_person: true,
+        description: 'Wieczorny rejs pod oświetlonym parlamentem.',
+      },
+      PROPOSE_CARDS,
+      'cards',
+    )
+    expect(hasAllFields(PROPOSE_CARDS, 'cards', card)).toEqual([])
+    const [proposal] = normalizeProposals({ cards: [card] }, trip).cards
+    const text = proposalText(proposal as never)
+    expect(text).toContain('/+15 EUR/os')
+
+    const doc = new Y.Doc()
+    createCard(doc, { type: 'sight' }, new Date(), text)
+    const [saved] = readCards(doc)[0]?.amounts ?? []
+    expect(saved).toEqual({ value: 15, currency: 'EUR', perPerson: true })
+    expect(forAll(saved as never, 2)).toEqual({ value: 30, currency: 'EUR' })
+  })
+
+  it('nocleg z propose_cards bez per_person jest za całość', () => {
+    const card = full(
+      { type: 'stay', title: 'Apartament', amount: 900, currency: 'PLN', per_person: false },
+      PROPOSE_CARDS,
+      'cards',
+    )
+    const [proposal] = normalizeProposals({ cards: [card] }, trip).cards
+    expect(proposal?.amount).toEqual({ value: 900, currency: 'PLN' })
+  })
+
+  it('propose_changes dopisuje kwotę na osobę do karty bez kwoty', () => {
+    const doc = new Y.Doc()
+    const id = createCard(
+      doc,
+      { type: 'food', date: '2026-12-29' },
+      new Date(),
+      'Kolacja w Mazel Tov',
+    )
+    const changes = normalizeChanges(
+      {
+        changes: [
+          full(
+            {
+              card_id: id,
+              reason: 'średni rachunek',
+              amount: 8000,
+              currency: 'HUF',
+              per_person: true,
+            },
+            PROPOSE_CHANGES,
+            'changes',
+          ),
+        ],
+      },
+      readCards(doc),
+      trip,
+    ).changes
+    expect(changes[0]?.amount).toEqual({ value: 8000, currency: 'HUF', perPerson: true })
+    applyCardChange(doc, changes[0] as CardChange, readCards(doc))
+    expect(cardLines(doc, id).join('\n')).toContain('/+8000 HUF/os')
+    expect(readCards(doc)[0]?.amounts).toEqual([{ value: 8000, currency: 'HUF', perPerson: true }])
   })
 })
 

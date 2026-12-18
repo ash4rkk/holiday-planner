@@ -56,9 +56,15 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
               'transport: stacja lub lotnisko przyjazdu z miastem; inne typy — null',
             ),
             address: nullable('string', 'pełny adres: ulica i numer, kod, miasto'),
-            amount: nullable('number', 'koszt na osobę; przy widełkach dolna granica'),
+            amount: nullable('number', 'jedna główna kwota karty; przy widełkach dolna granica'),
             amount_max: nullable('number', 'górna granica widełek, gdy cena jest orientacyjna'),
             currency: nullable('string', 'kod ISO, np. EUR'),
+            // Zwykły boolean, nie nullable — propose_cards ma 15 z 16 pól z unią (limit strict).
+            per_person: {
+              type: 'boolean',
+              description:
+                'true = kwota na osobę (bilety wstępu, rejsy, przejazdy, restauracje), false = za całość (nocleg, wynajem auta, taksówka, parking) albo brak kwoty',
+            },
             description: nullable('string', '1–2 zdania o miejscu: czym jest i dlaczego warto'),
             notes: nullable(
               'string',
@@ -93,6 +99,7 @@ export const PROPOSE_CARDS: Anthropic.Beta.BetaTool = {
             'amount',
             'amount_max',
             'currency',
+            'per_person',
             'description',
             'notes',
             'tickets_url',
@@ -184,6 +191,11 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
             ),
             amount_max: nullable('number', 'górna granica widełek kwoty'),
             currency: nullable('string', 'waluta kwoty, kod ISO (brak = PLN)'),
+            per_person: {
+              type: ['boolean', 'null'],
+              description:
+                'kwota z amount na osobę (bilety wstępu, rejsy, przejazdy, restauracje); false/null = za całość (nocleg, wynajem auta, taksówka, parking)',
+            },
             replace_amount: {
               anyOf: [
                 {
@@ -244,6 +256,7 @@ export const PROPOSE_CHANGES: Anthropic.Beta.BetaTool = {
             'amount',
             'amount_max',
             'currency',
+            'per_person',
             'replace_amount',
             'needs_booking',
             'tickets_url',
