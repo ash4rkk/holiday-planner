@@ -39,6 +39,16 @@ export function parseBooking(input: unknown, now = new Date()): Booking | undefi
   }
 }
 
+/** Adres kasy bez `www.` („coopculture.it”); pusto, gdy linku nie ma albo jest zepsuty. */
+export function bookingHost(booking: Pick<Booking, 'url'>): string {
+  if (!booking.url) return ''
+  try {
+    return new URL(booking.url).hostname.replace(/^www\./, '')
+  } catch {
+    return ''
+  }
+}
+
 export const bookingStale = (booking: Booking, now = new Date()) =>
   checkStale(booking.checkedAt, now)
 

@@ -8,7 +8,7 @@ import {
   totals,
 } from './amounts'
 import { readAttachments } from './attachments'
-import { bookingTodo } from './booking'
+import { bookingHost, bookingTodo } from './booking'
 import {
   arrivalLabel,
   CARD_STATUS_LABELS,
@@ -89,7 +89,7 @@ export function cardMeta(card: CardSnapshot): string[] {
     !card.endTime && card.endDate && `do ${formatShortDate(card.endDate)}`,
     card.status && CARD_STATUS_LABELS[card.status],
     openingLine(card),
-    bookingLine(card),
+    bookingExportLine(card),
     card.location?.name &&
       `⌖ ${card.location.name}${card.location.address ? `, ${card.location.address}` : ''}`,
     card.destination?.name && `→ ${card.destination.name}`,
@@ -98,10 +98,10 @@ export function cardMeta(card: CardSnapshot): string[] {
 }
 
 /** Rezerwacja w jednej linii: co zostało do załatwienia i gdzie kupić. */
-function bookingLine(card: CardSnapshot): string | undefined {
+function bookingExportLine(card: CardSnapshot): string | undefined {
   const booking = card.booking
   if (!booking?.required) return undefined
-  const host = booking.url && new URL(booking.url).host.replace(/^www\./, '')
+  const host = bookingHost(booking)
   const todo = bookingTodo(card, todayIn())
   // Samo „do rezerwacji” mówi już status karty — tu dokładamy tylko termin i adres kasy.
   return (
