@@ -173,6 +173,20 @@ describe('end_date, end_time, destination', () => {
     ])
   })
 
+  it('koniec tylko dla noclegu i przejazdu (też po zmianie typu) i w datach wyjazdu', () => {
+    const sight = setup('Muzeum', { type: 'sight', date: '2027-07-14' })
+    expect(propose(sight.doc, sight.id, { end_date: '2027-07-15' }).rejected).toEqual([
+      { index: 0, field: 'end_date', reason: 'koniec tylko dla noclegu i przejazdu' },
+    ])
+    expect(
+      propose(sight.doc, sight.id, { type: 'stay', end_date: '2027-07-15' }).changes[0],
+    ).toMatchObject({ type: 'stay', endDate: '2027-07-15' })
+    const stay = setup('Hotel', { type: 'stay', date: '2027-07-18' })
+    expect(propose(stay.doc, stay.id, { end_date: '2027-07-22' }).rejected).toEqual([
+      { index: 0, field: 'end_date', reason: 'data poza wyjazdem (2027-07-14 – 2027-07-20)' },
+    ])
+  })
+
   it('przyjazd i cel transportu; przyjazd przed odjazdem = następny dzień', () => {
     const { doc, id } = setup('Pociąg', { type: 'transport', date: '2027-07-14', time: '22:30' })
     const { changes, rejected } = propose(doc, id, {

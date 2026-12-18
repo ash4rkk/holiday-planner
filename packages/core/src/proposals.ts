@@ -118,6 +118,7 @@ const REASON = {
   amount: 'kwota większa od zera',
   currency: 'waluta jako trzyliterowy kod ISO, np. EUR',
   url: 'link tylko http(s)',
+  endType: 'koniec tylko dla noclegu i przejazdu',
   amountInText: 'kwota tylko w polu amount — składnię /+ usunięto z tekstu',
   tooMany: 'najwyżej 8 naraz — ta pominięta',
 }
@@ -229,8 +230,7 @@ export function normalizeProposals(
     let endDate: string | undefined
     if (given(c.end_date)) {
       if (!isIsoDate(c.end_date)) fail('end_date', REASON.date)
-      else if (type !== 'stay' && !transport)
-        fail('end_date', 'koniec tylko dla noclegu i przejazdu')
+      else if (type !== 'stay' && !transport) fail('end_date', REASON.endType)
       else if (!date) fail('end_date', 'koniec bez dnia początku')
       else if (c.end_date < date) fail('end_date', 'koniec przed początkiem')
       else if (!inTrip(c.end_date, trip)) fail('end_date', outsideTrip(trip))
@@ -537,8 +537,10 @@ export function normalizeChanges(
     let endDate: string | undefined
     if (given(c.end_date)) {
       if (!isIsoDate(c.end_date)) fail('end_date', REASON.date)
+      else if ((type ?? card.type) !== 'stay' && !transport) fail('end_date', REASON.endType)
       else if (!start) fail('end_date', 'koniec bez dnia — karta jest pomysłem')
       else if (c.end_date < start) fail('end_date', `koniec przed początkiem karty (${start})`)
+      else if (!inTrip(c.end_date, trip)) fail('end_date', outsideTrip(trip))
       else endDate = c.end_date
     }
     let endTime: string | undefined
