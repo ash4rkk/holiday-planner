@@ -1,8 +1,8 @@
 import 'server-only'
 import { WORST_CASE } from '@/lib/ai/budget'
 import { AI_MODEL_SMALL, aiConfigured } from '@/lib/ai/client'
+import { openAi } from '@/lib/ai/gate'
 import { localClaudeConfigured } from '@/lib/ai/local/config'
-import { pathFor } from '@/lib/ai/local/setting'
 import { type PlaceQuery, placeQuery } from '@/lib/ai/place-query'
 import { runTurn } from '@/lib/ai/runner'
 import { memoCache } from '@/lib/memo-cache'
@@ -24,12 +24,8 @@ export async function originalPlaceQuery(
 ): Promise<PlaceQuery> {
   if (!aiConfigured() && !localClaudeConfigured()) return {}
   return placeQuery(place, asker.userId, {
-    path: async () => {
-      const path = await pathFor(asker.profile, 'place')
-      // Bez klucza API droga `api` nic nie da — jak dotąd przy wyłączonym AI.
-      if (path === 'api' && !aiConfigured()) throw new Error('AI wyłączone')
-      return path
-    },
+    // Limit miesięczny sprawdza sama tura (`worstRound`) — wynik `budget` to „nic”.
+    gate: () => openAi({ profile: asker.profile, kind: 'place' }),
     run: (spec) => runTurn(spec),
     cache,
     model: AI_MODEL_SMALL,

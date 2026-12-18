@@ -15,8 +15,11 @@ function textOf(content: Param['content']): string {
     .trim()
 }
 
-/** Blok bieżącego pytania w postaci protokołu (tekst, zdjęcie, PDF); inne bloki odpadają. */
-function promptBlock(block: UserBlock): PromptBlock[] {
+/**
+ * Blok Messages API w postaci protokołu (tekst, zdjęcie, PDF) — dla bieżącego pytania i wyników
+ * narzędzi. Inne bloki (np. dokument tekstowy, plik z adresu) odpadają.
+ */
+export function promptBlock(block: UserBlock): PromptBlock[] {
   if (block.type === 'text') return [{ type: 'text', text: block.text }]
   if (block.type === 'image' && block.source.type === 'base64')
     return [
@@ -25,12 +28,16 @@ function promptBlock(block: UserBlock): PromptBlock[] {
         source: { type: 'base64', media_type: block.source.media_type, data: block.source.data },
       },
     ]
-  if (block.type === 'document' && block.source.type === 'base64')
+  if (
+    block.type === 'document' &&
+    block.source.type === 'base64' &&
+    block.source.media_type === 'application/pdf'
+  )
     return [
       {
         type: 'document',
         source: { type: 'base64', media_type: 'application/pdf', data: block.source.data },
-        ...(block.title !== undefined && { title: block.title }),
+        ...(block.title && { title: block.title }),
       },
     ]
   return []

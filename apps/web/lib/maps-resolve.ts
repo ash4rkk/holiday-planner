@@ -9,6 +9,7 @@ import {
   unwrapConsentUrl,
 } from '@planer/core'
 import { originalPlaceQuery, type PlaceAsker } from '@/lib/ai/place-name'
+import type { PlaceSkip } from '@/lib/ai/place-query'
 import { findGooglePlace } from '@/lib/google-places'
 import { redirectTarget } from '@/lib/safe-fetch'
 
@@ -21,7 +22,7 @@ export type ResolvedPlace = {
   /** Inny (nie-mapowy) link z udostępnienia — podgląd Open Graph w etapie 5. */
   otherUrl?: string
   /** Bez pinezki, bo nazwę miejsca miał ustalić lokalny Claude, a był niepołączony. */
-  noPin?: 'local-unavailable'
+  noPin?: PlaceSkip
 }
 
 const USER_AGENT = 'Planer/1.0 (+https://planer.wiergowsky.com)'

@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  type AiSource,
   addDays,
   addVariant,
   applyCardChange,
@@ -38,7 +39,7 @@ import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
 import { useWide } from '@/lib/use-wide'
 import { useCards, useTrip } from '@/lib/yjs/trip-doc'
-import { LocalClaudeToggle, useLocalClaude } from './local-claude'
+import { LocalClaudeToggle, sourceLabel, useLocalClaude } from './local-claude'
 import { AiMarkdown } from './markdown'
 
 type Msg = {
@@ -53,7 +54,7 @@ type Msg = {
   changes?: CardChange[]
   decisions?: Record<string, ProposalDecision>
   /** Czym przyszła odpowiedź: API albo lokalny Claude (znaczek pod odpowiedzią). */
-  source?: 'api' | 'local'
+  source?: AiSource
   createdAt: string
 }
 type Budget = { spent: number; limit: number }
@@ -1118,7 +1119,7 @@ function ChatPanel({
                       )}
                       {m.saved && (m.source === 'local' || local.state?.configured) && (
                         <p className="mt-1 text-2xs text-subtle">
-                          {m.source === 'local' ? 'lokalny Claude' : 'API'}
+                          {sourceLabel(m.source ?? 'api')}
                         </p>
                       )}
                     </div>
@@ -1160,7 +1161,7 @@ function ChatPanel({
                     type="button"
                     onClick={() => void send(error.retry as string)}
                     disabled={busy}
-                    className="min-h-11 px-2 font-bold text-accent"
+                    className="press min-h-11 px-2 font-bold text-accent"
                   >
                     ponów
                   </button>
@@ -1170,7 +1171,7 @@ function ChatPanel({
                     type="button"
                     onClick={() => void send(error.retry as string, true)}
                     disabled={busy}
-                    className="min-h-11 px-2 font-bold text-accent"
+                    className="press min-h-11 px-2 font-bold text-accent"
                   >
                     ponów przez API
                   </button>

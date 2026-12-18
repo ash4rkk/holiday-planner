@@ -782,7 +782,9 @@ function LocationField({
   const [link, setLink] = useState('')
   const [state, setState] = useState<'idle' | 'resolving' | 'failed' | 'offline'>('idle')
   const [lookup, setLookup] = useState<'idle' | 'searching' | 'notFound' | 'offline'>('idle')
-  const [finding, setFinding] = useState<'idle' | 'asking' | 'notFound' | 'offline'>('idle')
+  const [finding, setFinding] = useState<
+    'idle' | 'asking' | 'notFound' | 'localUnavailable' | 'offline'
+  >('idle')
   // Co znalazło Google albo AI — do sprawdzenia na mapce pod spodem.
   const [found, setFound] = useState<{ label: string; source: 'google' | 'ai' } | null>(null)
   const [relink, setRelink] = useState(false)
@@ -825,6 +827,10 @@ function LocationField({
     }
     if (!place) {
       setFinding('notFound')
+      return
+    }
+    if ('skipped' in place) {
+      setFinding('localUnavailable')
       return
     }
     setFinding('idle')
@@ -918,6 +924,11 @@ function LocationField({
           </button>
           {finding === 'notFound' && (
             <span className="text-xs text-red">● nie znaleziono miejsca — wklej link</span>
+          )}
+          {finding === 'localUnavailable' && (
+            <span className="text-xs text-subtle">
+              nie znaleziono · lokalny Claude niepołączony — wklej link
+            </span>
           )}
           {finding === 'offline' && (
             <span className="text-xs text-red">● brak zasięgu — spróbuj później</span>

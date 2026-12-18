@@ -1,7 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { secretMatches } from './config'
 import type { LocalJob } from './protocol'
-import { LocalError, LocalQueue, MAX_RUNNING, PICKUP_MS, SEEN_MS, SILENCE_MS } from './queue'
+import {
+  LocalError,
+  LocalQueue,
+  MAX_RUNNING,
+  PICKUP_MS,
+  POLL_MS,
+  SEEN_MS,
+  SILENCE_MS,
+} from './queue'
 
 // Kolejka lokalnego Claude z udawanym pośrednikiem: ta sama warstwa, której używają trasy
 // `/api/ai/local/bridge/*` (next, event, aborted).
@@ -40,6 +48,18 @@ describe('połączenie', () => {
     await vi.advanceTimersByTimeAsync(10)
     expect(await waiting).toBeNull()
     clock += SEEN_MS - 1
+    expect(queue.connected()).toBe(true)
+    clock += 2
+    expect(queue.connected()).toBe(false)
+  })
+
+  it('samo wygaśnięcie długiego zapytania nie odświeża „połączony” — znika po SEEN_MS od zapytania', async () => {
+    // Pośrednik wyłączony zaraz po zapytaniu: przerwanie nie doszło przez tunel, zapytanie wisi.
+    const waiting = poll(POLL_MS)
+    clock += POLL_MS
+    await vi.advanceTimersByTimeAsync(POLL_MS)
+    expect(await waiting).toBeNull()
+    clock += SEEN_MS - POLL_MS - 1
     expect(queue.connected()).toBe(true)
     clock += 2
     expect(queue.connected()).toBe(false)
@@ -150,16 +170,66 @@ describe('zadanie', () => {
     const second = poll()
     const b = queue.submit(job)
     const ids = [((await first) as LocalJob).id, ((await second) as LocalJob).id]
-    const third = poll()
+    let picked = false
+    const third = poll().then((j) => {
+      picked = true
+      return j
+    })
     const c = queue.submit(job)
-    expect(queue.counts()).toEqual({ queued: 1, running: 2 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(picked).toBe(false)
     await queue.event(ids[0] as string, { type: 'done', text: 'a' })
     const got = (await third) as LocalJob
     expect(got.id).not.toBe(ids[0])
-    expect(queue.counts()).toEqual({ queued: 0, running: 2 })
     await queue.event(ids[1] as string, { type: 'done', text: 'b' })
     await queue.event(got.id, { type: 'done', text: 'c' })
     expect((await Promise.all([a, b, c])).map((r) => r.text)).toEqual(['a', 'b', 'c'])
+  })
+})
+
+describe('trzecie zadanie przy dwóch trwających', () => {
+  it('czeka dłużej niż PICKUP_MS, gdy oba miejsca są zajęte, i rusza po zwolnieniu', async () => {
+    const first = poll()
+    const a = queue.submit(job)
+    const second = poll()
+    const b = queue.submit(job)
+    const ids = [((await first) as LocalJob).id, ((await second) as LocalJob).id]
+    const c = queue.submit(job)
+    let failed: unknown
+    c.catch((e) => {
+      failed = e
+    })
+    // Dwie długie odpowiedzi (pośrednik pinguje), trzecie zadanie stoi w kolejce.
+    for (let t = 0; t < 3; t++) {
+      clock += 15_000
+      await vi.advanceTimersByTimeAsync(15_000)
+      for (const id of ids) await queue.event(id, { type: 'ping' })
+    }
+    expect(failed).toBeUndefined()
+    const third = poll()
+    await queue.event(ids[0] as string, { type: 'done', text: 'a' })
+    const got = (await third) as LocalJob
+    await queue.event(ids[1] as string, { type: 'done', text: 'b' })
+    await queue.event(got.id, { type: 'done', text: 'c' })
+    expect((await Promise.all([a, b, c])).map((r) => r.text)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('po zwolnieniu miejsca nieodebrane w PICKUP_MS kończy się „rozłączony”', async () => {
+    const first = poll()
+    const a = queue.submit(job)
+    const second = poll()
+    const b = queue.submit(job)
+    const ids = [((await first) as LocalJob).id, ((await second) as LocalJob).id]
+    const c = queue.submit(job).catch((e: LocalError) => e)
+    clock += PICKUP_MS
+    await vi.advanceTimersByTimeAsync(PICKUP_MS)
+    for (const id of ids) await queue.event(id, { type: 'ping' })
+    await queue.event(ids[0] as string, { type: 'done', text: 'a' })
+    // Wolne miejsce, ale pośrednik nie pyta o zadanie.
+    await vi.advanceTimersByTimeAsync(PICKUP_MS)
+    expect(await c).toMatchObject({ kind: 'disconnected' })
+    await queue.event(ids[1] as string, { type: 'done', text: 'b' })
+    await Promise.all([a, b])
   })
 })
 

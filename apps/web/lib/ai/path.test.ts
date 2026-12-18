@@ -1,6 +1,6 @@
+import type { AiKind } from '@planer/core'
 import { describe, expect, it } from 'vitest'
 import { type AiPath, choosePath } from './path'
-import type { AiKind } from './runner'
 
 const kinds: AiKind[] = ['chat', 'import', 'place']
 const bools = [false, true]

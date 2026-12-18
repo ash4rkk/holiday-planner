@@ -24,7 +24,7 @@ import { Check, ChevronRight, Lightbulb, Pencil, Pin, Trash2 } from 'lucide-reac
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { askChat } from '@/components/ai/chat-panel'
-import { sourceLabel } from '@/components/ai/import-ui'
+import { sourceLabel } from '@/components/ai/local-claude'
 import { askText } from '@/components/confirm-dialog'
 import { cx } from '@/components/ui'
 import { withUndo } from '@/lib/undo'

@@ -1,6 +1,7 @@
 import 'server-only'
 import {
-  type AiUsageSource,
+  type AiKind,
+  type AiSource,
   costUsd,
   parseBudgetPln,
   sourceCostUsd,
@@ -65,12 +66,21 @@ export async function spentThisMonthPln(): Promise<number> {
   return Number(row?.total ?? 0)
 }
 
-/** Ile odpowiedzi (wywołań) lokalnego Claude w tym miesiącu — poza limitem. */
+/**
+ * Ile odpowiedzi czatu dał lokalny Claude w tym miesiącu — poza limitem. Droga `local` zapisuje
+ * jeden wiersz na turę, więc wiersz czatu = odpowiedź; importy i nazwy miejsc się nie liczą.
+ */
 export async function localAnswersThisMonth(): Promise<number> {
   const [row] = await getDb()
     .select({ n: sql<number>`count(*)::int` })
     .from(aiUsage)
-    .where(and(gte(aiUsage.createdAt, monthStart()), eq(aiUsage.source, 'local')))
+    .where(
+      and(
+        gte(aiUsage.createdAt, monthStart()),
+        eq(aiUsage.source, 'local'),
+        eq(aiUsage.kind, 'chat'),
+      ),
+    )
   return Number(row?.n ?? 0)
 }
 
@@ -108,15 +118,17 @@ export async function budgetAllows(worst: UsageLike, model = AI_MODEL): Promise<
   return left > 0 && left >= costUsd(model, worst) * rate
 }
 
-export async function recordUsage(entry: {
+export type UsageEntry = {
   /** Brak = wywołanie bez osoby (np. rozwijanie linku w tle). */
   userId: string | null
-  kind: 'chat' | 'import' | 'place'
+  kind: AiKind
   model: string
   usage: UsageLike
   /** Bez — API. Lokalny Claude zapisuje się z kosztem 0. */
-  source?: AiUsageSource
-}) {
+  source?: AiSource
+}
+
+export async function recordUsage(entry: UsageEntry) {
   const source = entry.source ?? 'api'
   const usd = sourceCostUsd(source, entry.model, entry.usage)
   const pln = usd === 0 ? 0 : usd * (await usdPln())

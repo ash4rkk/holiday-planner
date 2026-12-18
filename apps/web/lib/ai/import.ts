@@ -1,4 +1,5 @@
 import {
+  type AiSource,
   addDays,
   arrivalFromText,
   CARD_TYPES,
@@ -9,7 +10,7 @@ import {
 } from '@planer/core'
 import { z } from 'zod'
 import { IMPORT_INSTRUCTIONS } from './prompts'
-import type { AiSource, FileBlock, TurnSpec } from './runner'
+import type { FileBlock, TurnSpec } from './runner'
 
 // Import AI: zdjęcie albo PDF → szkic karty. Ta sama tura i ta sama walidacja pól dla obu dróg
 // (API i lokalny Claude) — trasa `/api/ai/import` tylko wybiera drogę i odpowiada telefonowi.

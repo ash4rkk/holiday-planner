@@ -1,6 +1,7 @@
 import { type CardType, createCard, findUrls, type LinkPreview } from '@planer/core'
 import type * as Y from 'yjs'
 import type { FoundPlace } from '@/app/api/places/find/route'
+import type { PlaceSkip } from '@/lib/ai/place-query'
 
 export type Place = {
   name: string
@@ -72,19 +73,21 @@ export async function locateAddress(
 
 /**
  * Współrzędne miejsca bez pinezki: Google Places, a bez wyniku AI (nazwa oryginalna) i geokoder.
- * undefined, gdy nie znaleziono; wyjątek, gdy brak sieci.
+ * undefined, gdy nie znaleziono; `{ skipped }`, gdy nazwy nie ustalił niepołączony lokalny Claude;
+ * wyjątek, gdy brak sieci.
  */
 export async function findPlace(
   tripId: string,
   place: { name: string; address?: string },
-): Promise<FoundPlace | undefined> {
+): Promise<FoundPlace | { skipped: PlaceSkip } | undefined> {
   const res = await fetch('/api/places/find', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ tripId, ...place }),
   })
   if (!res.ok) return undefined
-  const found = (await res.json()) as Partial<FoundPlace>
+  const found = (await res.json()) as Partial<FoundPlace> & { skipped?: PlaceSkip }
+  if (found.skipped) return { skipped: found.skipped }
   return found.lat != null && found.lng != null && found.label && found.source
     ? (found as FoundPlace)
     : undefined

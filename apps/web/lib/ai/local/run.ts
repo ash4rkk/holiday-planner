@@ -1,9 +1,9 @@
-import type { AiUsageSource, UsageLike } from '@planer/core'
 import { z } from 'zod'
-import type { AiKind, ToolResult, TurnHooks, TurnResult, TurnSpec } from '../runner'
-import type { BridgeToolResult, LocalTool, PromptBlock } from './protocol'
+import type { UsageEntry } from '../budget'
+import type { ToolResult, TurnHooks, TurnResult, TurnSpec } from '../runner'
+import type { BridgeToolResult, LocalTool } from './protocol'
 import type { LocalQueue } from './queue'
-import { localPrompt } from './transcript'
+import { localPrompt, promptBlock } from './transcript'
 
 // Droga `local` wspólnego wejścia do AI: tura idzie jako zadanie do kolejki lokalnego Claude,
 // a zdarzenia pośrednika (tekst, stan, narzędzia) trafiają do tych samych wywołań zwrotnych co
@@ -11,14 +11,6 @@ import { localPrompt } from './transcript'
 // Narzędzia planera idą w zadaniu jako JSON Schema; każde wywołanie wraca tu i obsługuje je to samo
 // `onTool` co przy API, więc zmiany zostają propozycjami. Wyszukiwanie w sieci (narzędzie serwerowe
 // API) zastępują wbudowane WebSearch i WebFetch pośrednika.
-
-export type UsageEntry = {
-  userId: string | null
-  kind: AiKind
-  model: string
-  usage: UsageLike
-  source: AiUsageSource
-}
 
 export type LocalDeps = {
   queue: LocalQueue
@@ -46,26 +38,7 @@ export function localTools(tools: TurnSpec['tools']): LocalTool[] {
 /** Wynik narzędzia (blok `tool_result` z Messages API) → wynik dla pośrednika (tekst, zdjęcie, PDF). */
 export function bridgeResult(result: ToolResult): BridgeToolResult {
   const content =
-    typeof result.content === 'string'
-      ? result.content
-      : result.content.flatMap((block): PromptBlock[] => {
-          if (block.type === 'text') return [{ type: 'text', text: block.text }]
-          if (block.type === 'image' && block.source.type === 'base64')
-            return [{ type: 'image', source: { ...block.source } }]
-          if (
-            block.type === 'document' &&
-            block.source.type === 'base64' &&
-            block.source.media_type === 'application/pdf'
-          )
-            return [
-              {
-                type: 'document',
-                source: { type: 'base64', media_type: 'application/pdf', data: block.source.data },
-                ...(block.title && { title: block.title }),
-              },
-            ]
-          return []
-        })
+    typeof result.content === 'string' ? result.content : result.content.flatMap(promptBlock)
   return { content, ...(result.isError && { isError: true }) }
 }
 
@@ -75,29 +48,39 @@ export async function runLocalTurn<Out>(
   hooks: TurnHooks,
   deps: LocalDeps,
 ): Promise<TurnResult<Out>> {
-  const outcome = await deps.queue.submit(
-    {
-      kind: spec.kind,
-      model: spec.model,
-      effort: spec.effort,
-      system: spec.system.map((part) => part.text).join('\n\n'),
-      tools: localTools(spec.tools),
-      prompt: localPrompt(spec.history ?? [], spec.message),
-      ...(spec.output && {
-        outputSchema: z.toJSONSchema(spec.output, { target: 'draft-7' }) as Record<string, unknown>,
-      }),
-      maxTurns: (spec.maxRounds ?? 1) * TURNS_PER_ROUND,
-    },
-    {
-      onText: hooks.onText,
-      onStatus: hooks.onStatus,
-      ...(hooks.onTool && {
-        onTool: async (call) =>
-          bridgeResult(await (hooks.onTool as NonNullable<TurnHooks['onTool']>)(call)),
-      }),
-      signal: hooks.signal,
-    },
-  )
+  // Ten sam limit czasu tury co przy API (np. nazwa miejsca 20 s): po nim zadanie jest przerwane,
+  // a pośrednik dowiaduje się o tym przy następnym zdarzeniu.
+  const timeout = new AbortController()
+  const timer = spec.timeoutMs ? setTimeout(() => timeout.abort(), spec.timeoutMs) : undefined
+  const signal = AbortSignal.any([timeout.signal, ...(hooks.signal ? [hooks.signal] : [])])
+  const outcome = await deps.queue
+    .submit(
+      {
+        kind: spec.kind,
+        model: spec.model,
+        effort: spec.effort,
+        system: spec.system.map((part) => part.text).join('\n\n'),
+        tools: localTools(spec.tools),
+        prompt: localPrompt(spec.history ?? [], spec.message),
+        ...(spec.output && {
+          outputSchema: z.toJSONSchema(spec.output, { target: 'draft-7' }) as Record<
+            string,
+            unknown
+          >,
+        }),
+        maxTurns: (spec.maxRounds ?? 1) * TURNS_PER_ROUND,
+      },
+      {
+        onText: hooks.onText,
+        onStatus: hooks.onStatus,
+        ...(hooks.onTool && {
+          onTool: async (call) =>
+            bridgeResult(await (hooks.onTool as NonNullable<TurnHooks['onTool']>)(call)),
+        }),
+        signal,
+      },
+    )
+    .finally(() => clearTimeout(timer))
   // Każda odpowiedź zostaje w kosztach (z kosztem 0) — stąd licznik w ustawieniach AI.
   await deps.record({
     userId: spec.userId,
