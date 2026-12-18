@@ -68,3 +68,69 @@ describe('tripContext', () => {
     expect(text).toContain('… (37 linii więcej)')
   })
 })
+
+describe('tripContext: pominięte, rezerwacje i kwoty', () => {
+  const trip = {
+    title: 'Rzym',
+    startDate: '2027-05-04',
+    endDate: '2027-05-06',
+    currencies: ['EUR'],
+  }
+
+  it('pominięta karta jest opisana jako pominięta', () => {
+    const doc = new Y.Doc()
+    createCard(doc, { type: 'sight', date: '2027-05-04', skipped: true }, new Date(), 'Koloseum')
+    expect(tripContext(doc, trip)).toContain('pominięta (nie liczy się do sum ani planu)')
+  })
+
+  it('rezerwacja: potrzebna z terminem i kasą, niepotrzebna, sprawdzona dawno', () => {
+    const doc = new Y.Doc()
+    const now = new Date().toISOString()
+    createCard(
+      doc,
+      {
+        type: 'sight',
+        date: '2027-05-04',
+        booking: {
+          required: true,
+          url: 'https://www.coopculture.it/bilety?x=1',
+          by: '2027-05-05',
+          checkedAt: now,
+        },
+      },
+      new Date(),
+      'Koloseum',
+    )
+    createCard(
+      doc,
+      { type: 'sight', date: '2027-05-05', booking: { required: false, checkedAt: now } },
+      new Date(),
+      'Panteon',
+    )
+    createCard(
+      doc,
+      {
+        type: 'food',
+        date: '2027-05-06',
+        booking: { required: true, checkedAt: '2020-01-01T00:00:00.000Z' },
+      },
+      new Date(),
+      'Roscioli',
+    )
+    const text = tripContext(doc, trip)
+    expect(text).toContain('bilety: potrzebne do 5 maja · kasa: coopculture.it')
+    expect(text).toContain('bilety: niepotrzebne')
+    expect(text).toContain('bilety: potrzebne (sprawdzone dawno — warto sprawdzić ponownie)')
+  })
+
+  it('kwoty karty pojedynczo, nie jako suma', () => {
+    const doc = new Y.Doc()
+    createCard(
+      doc,
+      { type: 'sight', date: '2027-05-04' },
+      new Date(),
+      'Watykan\nbilet /+20 EUR\naudioprzewodnik /+5 EUR',
+    )
+    expect(tripContext(doc, trip)).toMatch(/kwoty: 20\s€ \+ 5\s€/)
+  })
+})

@@ -35,7 +35,7 @@ describe('normalizeProposals', () => {
           notes: 'rezerwacja',
         },
       ],
-    })
+    }).cards
     expect(card).toEqual({
       type: 'food',
       title: 'Kolacja',
@@ -55,15 +55,15 @@ describe('normalizeProposals', () => {
         { title: '   ' },
         null,
       ],
-    })
+    }).cards
     expect(cards).toEqual([{ type: 'note', title: 'A' }])
   })
 
   it('zły kształt wejścia i limit kart', () => {
-    expect(normalizeProposals('x')).toEqual([])
-    expect(normalizeProposals(null)).toEqual([])
+    expect(normalizeProposals('x').cards).toEqual([])
+    expect(normalizeProposals(null).cards).toEqual([])
     const many = Array.from({ length: 20 }, () => ({ title: 'x' }))
-    expect(normalizeProposals({ cards: many })).toHaveLength(8)
+    expect(normalizeProposals({ cards: many }).cards).toHaveLength(8)
   })
 })
 
@@ -84,7 +84,7 @@ describe('proposalText', () => {
 })
 
 describe('kontrola propozycji', () => {
-  const one = (card: object, trip = {}) => normalizeProposals({ cards: [card] }, trip)[0]
+  const one = (card: object, trip = {}) => normalizeProposals({ cards: [card] }, trip).cards[0]
   const trip = { startDate: '2027-07-14', endDate: '2027-07-16' }
 
   it('kwota tylko z pola amount, nie z tekstu', () => {
@@ -137,7 +137,7 @@ describe('propozycje: adres, opis, uwagi, bilety', () => {
           needs_booking: true,
         },
       ],
-    })
+    }).cards
     expect(p?.address).toBe('Av. Brasília, 1400-038 Lisboa')
     expect(p?.booking).toBe(true)
     expect(proposalText(p as CardProposal).split('\n')).toEqual([
@@ -151,7 +151,7 @@ describe('propozycje: adres, opis, uwagi, bilety', () => {
   it('link tylko http(s)', () => {
     const [p] = normalizeProposals({
       cards: [{ type: 'sight', title: 'x', tickets_url: 'javascript:alert(1)' }],
-    })
+    }).cards
     expect(p?.ticketsUrl).toBeUndefined()
   })
 })
@@ -180,7 +180,7 @@ describe('zmiany kart od AI', () => {
         ],
       },
       readCards(doc),
-    )
+    ).changes
     expect(changes).toHaveLength(1)
     applyCardChange(doc, changes[0] as CardChange)
     const card = readCards(doc)[0]
@@ -224,7 +224,7 @@ describe('normalizeProposals: transport', () => {
         ],
       },
       trip,
-    )
+    ).cards
     expect(train).toMatchObject({
       endTime: '19:49',
       destinationName: 'Budapest Nyugati, Budapeszt',
@@ -234,7 +234,7 @@ describe('normalizeProposals: transport', () => {
     const [bad] = normalizeProposals(
       { cards: [{ ...base, type: 'transport', end_time: '7pm' }] },
       trip,
-    )
+    ).cards
     expect(bad?.endTime).toBeUndefined()
   })
 })
@@ -251,7 +251,7 @@ describe('normalizeChanges — status spoza listy (BUGS.md #9)', () => {
         ],
       },
       readCards(doc),
-    )
+    ).changes
     expect(changes).toEqual([{ cardId: id, time: '10:00' }])
   })
 })
@@ -269,7 +269,7 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       { changes: [{ card_id: id, amount: 3000, amount_max: 4000, currency: 'huf' }] },
       readCards(doc),
       { startDate: '2027-07-14', endDate: '2027-07-20' },
-    )
+    ).changes
     expect(changes[0]?.amount).toEqual({ value: 3000, currency: 'HUF', max: 4000 })
     expect(applyCardChange(doc, changes[0] as CardChange, readCards(doc))).toBe(true)
     expect(readCards(doc)[0]?.amounts).toEqual([{ value: 3000, currency: 'HUF', max: 4000 }])
@@ -281,7 +281,7 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       { changes: [{ card_id: id, amount: 300 }] },
       readCards(doc),
       {},
-    )
+    ).changes
     expect(changes).toEqual([])
   })
 
@@ -291,12 +291,16 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       { changes: [{ card_id: id, reason: 'nie zdążycie', to_ideas: true }] },
       readCards(doc),
       {},
-    )
+    ).changes
     applyCardChange(doc, toIdeas as CardChange, readCards(doc))
     expect(readCards(doc)[0]?.date).toBeUndefined()
     expect(readCards(doc)[0]?.time).toBeUndefined()
 
-    const [skip] = normalizeChanges({ changes: [{ card_id: id, skip: true }] }, readCards(doc), {})
+    const [skip] = normalizeChanges(
+      { changes: [{ card_id: id, skip: true }] },
+      readCards(doc),
+      {},
+    ).changes
     applyCardChange(doc, skip as CardChange, readCards(doc))
     expect(readCards(doc)[0]?.skipped).toBe(true)
   })
@@ -358,7 +362,7 @@ describe('normalizePlaceChecks', () => {
         ],
       },
       readCards(doc),
-    )
+    ).changes
     expect(changes).toHaveLength(1)
     expect(changes[0]?.cardId).toBe(id)
     expect(changes[0]?.opening?.source).toBe('https://muzeum.example')
@@ -494,7 +498,7 @@ describe('poprawki po przeglądzie AI', () => {
         ],
       },
       readCards(doc),
-    )
+    ).changes
     expect(change?.booking).toBeDefined()
     expect(changeApplied(change as CardChange, card(doc, id), cardLines(doc, id))).toBe(false)
     applyCardChange(doc, change as CardChange, readCards(doc))

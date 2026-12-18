@@ -26,6 +26,7 @@ import { LocalError } from '@/lib/ai/local/queue'
 import { isPlanningQuestion } from '@/lib/ai/planning'
 import { CHAT_INSTRUCTIONS } from '@/lib/ai/prompts'
 import { type Param, runTurn, type ToolCall, type ToolResult } from '@/lib/ai/runner'
+import { cardsResult, changesResult, placeChecksResult } from '@/lib/ai/tool-results'
 import { CHAT_TOOLS } from '@/lib/ai/tools'
 import { attachmentInDoc, loadTripDoc, nowInTrip, tripContextFor } from '@/lib/ai/trip-data'
 import { getCurrentUser } from '@/lib/auth/user'
@@ -328,7 +329,7 @@ export async function POST(request: Request) {
     async function handleTool({ name, input }: ToolCall): Promise<ToolResult> {
       const t = trip as NonNullable<typeof trip>
       if (name === 'propose_cards') {
-        const cards = normalizeProposals(input, t)
+        const { cards, rejected } = normalizeProposals(input, t)
         send('status', { text: 'szukam miejsc na mapie…' })
         // Kolejno, nie równolegle: Nominatim przyjmuje jedno zapytanie na sekundę.
         for (const card of cards) {
@@ -339,20 +340,16 @@ export async function POST(request: Request) {
         }
         proposed.push(...cards)
         send('proposal', { cards })
-        return {
-          content: `Pokazano propozycji: ${cards.length}. Czekają na zatwierdzenie osoby — jeszcze ich nie ma w planie.`,
-        }
+        return { content: cardsResult(cards.length, rejected) }
       }
       if (name === 'propose_place_check') {
-        const changes = normalizePlaceChecks(input, readCards(doc))
+        const { changes, rejected } = normalizePlaceChecks(input, readCards(doc))
         changed.push(...changes)
         send('changes', { changes })
-        return {
-          content: `Pokazano sprawdzonych miejsc: ${changes.length}. Czekają na zatwierdzenie osoby.`,
-        }
+        return { content: placeChecksResult(changes.length, rejected) }
       }
       if (name === 'propose_changes') {
-        const changes = normalizeChanges(input, readCards(doc), t)
+        const { changes, rejected } = normalizeChanges(input, readCards(doc), t)
         const current = readCards(doc)
         for (const change of changes) {
           if (!change.place && !change.address) continue
@@ -365,9 +362,7 @@ export async function POST(request: Request) {
         }
         changed.push(...changes)
         send('changes', { changes })
-        return {
-          content: `Pokazano zmian: ${changes.length}. Czekają na zatwierdzenie osoby — plan jeszcze się nie zmienił.`,
-        }
+        return { content: changesResult(changes.length, rejected) }
       }
       const id = (input as { id?: unknown })?.id
       if (
