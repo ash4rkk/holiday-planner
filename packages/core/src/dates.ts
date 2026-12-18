@@ -71,6 +71,11 @@ export function formatDayHeader(date: string): string {
   return `${weekday.format(d)}, ${dayMonth.format(d)}`
 }
 
+/** '14 lipca' */
+export function formatDayMonth(date: string): string {
+  return dayMonth.format(new Date(`${date}T00:00:00Z`))
+}
+
 /** '14 lip' */
 export function formatShortDate(date: string): string {
   return dayMonthShort.format(new Date(`${date}T00:00:00Z`))

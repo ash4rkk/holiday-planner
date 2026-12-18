@@ -16,6 +16,7 @@ import {
 } from '@planer/core'
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { cardsResult, changesResult, placeChecksResult } from './tool-results'
 import { PROPOSE_CARDS, PROPOSE_CHANGES, PROPOSE_PLACE_CHECK } from './tools'
 
 // Cała ścieżka jednej tury czatu bez pytania API: wejście narzędzia takie, jakie przysyła model
@@ -69,7 +70,7 @@ describe('tura czatu: propozycja karty z widełkami', () => {
   })
 
   it('widełki wchodzą do treści karty i do sum', () => {
-    const [proposal] = normalizeProposals({ cards: [card] }, trip)
+    const [proposal] = normalizeProposals({ cards: [card] }, trip).cards
     expect(proposal?.amount).toEqual({ value: 3000, currency: 'HUF', max: 4000 })
     const text = proposalText(proposal as never)
     expect(text).toContain('/+3000-4000 HUF')
@@ -123,7 +124,7 @@ describe('tura czatu: sprawdzone miejsce (godziny i bilety)', () => {
   })
 
   it('zapisane godziny włączają etykietę, a bilet ustawia „do rezerwacji”', () => {
-    const changes = normalizePlaceChecks(input, readCards(doc))
+    const changes = normalizePlaceChecks(input, readCards(doc)).changes
     expect(changes).toHaveLength(1)
     // Bilet potrzebny, a karta nie jest zarezerwowana → status w tej samej zmianie.
     expect(changes[0]?.status).toBe('missing')
@@ -188,7 +189,7 @@ describe('tura czatu: odchudzanie dnia', () => {
       },
       readCards(doc),
       trip,
-    )
+    ).changes
     expect(changes).toHaveLength(2)
     for (const change of changes) applyCardChange(doc, change, readCards(doc))
     const byId = new Map(readCards(doc).map((c) => [c.id, c]))
@@ -204,7 +205,59 @@ describe('tura czatu: odchudzanie dnia', () => {
       { changes: [full({ card_id: id, reason: 'bez zmian' }, PROPOSE_CHANGES, 'changes')] },
       readCards(doc),
       trip,
+    ).changes
+    expect(changes).toEqual([])
+  })
+})
+
+describe('tura czatu: odrzucenia wracają do modelu', () => {
+  it('wynik propose_changes wymienia odrzucone pola z powodem', () => {
+    const doc = new Y.Doc()
+    const id = createCard(
+      doc,
+      { type: 'sight', date: '2026-12-29' },
+      new Date(),
+      'Termy Széchenyi\nbilet /+11000 HUF',
+    )
+    const { changes, rejected } = normalizeChanges(
+      {
+        changes: [
+          full(
+            { card_id: id, reason: 'podrożało', amount: 12000, currency: 'HUF' },
+            PROPOSE_CHANGES,
+            'changes',
+          ),
+          full({ card_id: id, reason: 'wcześniej', time: '9:30' }, PROPOSE_CHANGES, 'changes'),
+          full({ card_id: 'nie-ma', reason: 'x', time: '10:00' }, PROPOSE_CHANGES, 'changes'),
+        ],
+      },
+      readCards(doc),
+      trip,
     )
     expect(changes).toEqual([])
+    const result = changesResult(changes.length, rejected)
+    expect(result).toContain('Pokazano zmian: 0')
+    expect(result).toContain('- zmiana 1, pole amount: karta ma już kwotę')
+    expect(result).toContain('- zmiana 2, pole time: godzina w formacie HH:MM')
+    expect(result).toContain('- zmiana 3, pole card_id: nie ma takiej karty')
+  })
+
+  it('wynik propose_cards i propose_place_check też mówi o odrzuceniach; bez nich — sama liczba', () => {
+    const { cards, rejected } = normalizeProposals(
+      {
+        cards: [
+          full({ type: 'sight', title: 'Cytadela', date: '2027-03-01' }, PROPOSE_CARDS, 'cards'),
+        ],
+      },
+      trip,
+    )
+    expect(cardsResult(cards.length, rejected)).toContain(
+      '- karta 1, pole date: data poza wyjazdem (2026-12-26 – 2027-01-02) — karta będzie pomysłem bez dnia',
+    )
+    const checks = normalizePlaceChecks({ cards: [{ card_id: 'nie-ma' }] }, [])
+    expect(placeChecksResult(checks.changes.length, checks.rejected)).toContain(
+      '- miejsce 1, pole card_id: nie ma takiej karty',
+    )
+    expect(changesResult(2, [])).not.toContain('Odrzucone')
   })
 })

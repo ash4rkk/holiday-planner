@@ -11,7 +11,7 @@ import {
   type EditableCardFields,
 } from './cards'
 import { addDays, daysBetween, isIsoDate, isIsoTime } from './dates'
-import { type OpeningHours, parseOpening } from './opening'
+import { type OpeningHours, parseOpening, parseSpans } from './opening'
 import {
   appendCardText,
   cardsOf,
@@ -65,9 +65,6 @@ export function safeUrl(value: unknown): string | undefined {
   }
 }
 
-const text = (value: unknown, max: number) =>
-  typeof value === 'string' ? withoutAmounts(value).trim().slice(0, max) : ''
-
 /** Kwota z dolnej i (opcjonalnie) górnej granicy; równe albo odwrócone granice to zwykła kwota. */
 function amountOf(value: number, upper: number, currency: string): Amount {
   const low = round2(value)
@@ -88,60 +85,171 @@ export function amountSyntax(a: Amount): string {
 const MAX_PROPOSALS = 8
 
 /**
- * Model trzyma się schematu, ale format pól sprawdzamy sami — zły format = puste pole. Składnia kwot
- * w tekście weszłaby do sum, więc kwota jest tylko w polu `amount`. Data spoza wyjazdu to pomysł bez
- * terminu, a nie karta w dniu, którego nie ma w planie.
+ * Pole odrzucone przy normalizacji: wraca do modelu w wyniku narzędzia (osoba tego nie widzi), żeby
+ * poprawił się w następnej rundzie albo powiedział prawdę zamiast opisywać zmianę, której nie ma.
+ * `index` liczy od zera w liście z wejścia narzędzia; `field` pusty = cały element.
+ */
+export type Rejection = { index: number; field: string; reason: string }
+
+type Trip = { startDate?: string | null; endDate?: string | null }
+type Fail = (field: string, reason: string) => void
+
+const REASON = {
+  card: 'nie ma takiej karty',
+  date: 'data w formacie RRRR-MM-DD',
+  time: 'godzina w formacie HH:MM',
+  duration: 'czas trwania w minutach, od 1 do 1440',
+  amount: 'kwota większa od zera',
+  currency: 'waluta jako trzyliterowy kod ISO, np. EUR',
+  url: 'link tylko http(s)',
+  amountInText: 'kwota tylko w polu amount — składnię /+ usunięto z tekstu',
+  tooMany: 'najwyżej 8 naraz — ta pominięta',
+}
+
+const outsideTrip = (trip: Trip) =>
+  `data poza wyjazdem (${trip.startDate} – ${trip.endDate ?? trip.startDate})`
+
+/** Model przysyła null (albo pusty tekst) za „bez zmiany” — to nie jest błąd. */
+const given = (value: unknown) => value !== undefined && value !== null && value !== ''
+
+/** Tekst bez składni kwot; gdy jakaś była, odrzucenie z powodem (kwota idzie tylko polem). */
+function cleanText(value: unknown, max: number, field: string, fail: Fail): string {
+  if (typeof value !== 'string') return ''
+  const out = withoutAmounts(value)
+  if (out !== value.replace(/\s{2,}/g, ' ').trim()) fail(field, REASON.amountInText)
+  return out.trim().slice(0, max)
+}
+
+function durationOf(value: unknown, fail: Fail): number | undefined {
+  if (!given(value)) return undefined
+  const minutes = Number(value)
+  if (minutes > 0 && minutes <= 1440) return Math.round(minutes)
+  fail('duration_min', REASON.duration)
+  return undefined
+}
+
+/** Kwota z pól `amount`, `amount_max`, `currency` (brak waluty = PLN). */
+function amountInput(c: Record<string, unknown>, fail: Fail): Amount | undefined {
+  if (!given(c.amount)) return undefined
+  const value = Number(c.amount)
+  if (!(value > 0)) {
+    fail('amount', REASON.amount)
+    return undefined
+  }
+  const currency =
+    typeof c.currency === 'string' && c.currency.trim() ? c.currency.trim().toUpperCase() : 'PLN'
+  if (!/^[A-Z]{3}$/.test(currency)) {
+    fail('currency', REASON.currency)
+    return undefined
+  }
+  return amountOf(value, Number(c.amount_max), currency)
+}
+
+function urlOf(value: unknown, field: string, fail: Fail): string | undefined {
+  if (!given(value)) return undefined
+  const url = safeUrl(value)
+  if (!url) fail(field, REASON.url)
+  return url
+}
+
+/** Lista z wejścia narzędzia przycięta do limitu; nadmiarowe elementy jako odrzucone. */
+function listOf(raw: unknown, max: number, rejected: Rejection[]): unknown[] {
+  if (!Array.isArray(raw)) return []
+  for (let index = max; index < raw.length; index++)
+    rejected.push({ index, field: '', reason: REASON.tooMany })
+  return raw.slice(0, max)
+}
+
+/**
+ * Model trzyma się schematu, ale format pól sprawdzamy sami — zły format = puste pole i powód
+ * w `rejected`. Składnia kwot w tekście weszłaby do sum, więc kwota jest tylko w polu `amount`.
+ * Data spoza wyjazdu to pomysł bez terminu, a nie karta w dniu, którego nie ma w planie.
  */
 export function normalizeProposals(
   input: unknown,
-  trip: { startDate?: string | null; endDate?: string | null } = {},
-): CardProposal[] {
-  const raw = (input as { cards?: unknown } | null)?.cards
-  if (!Array.isArray(raw)) return []
-  return raw.slice(0, MAX_PROPOSALS).flatMap((item): CardProposal[] => {
+  trip: Trip = {},
+): { cards: CardProposal[]; rejected: Rejection[] } {
+  const rejected: Rejection[] = []
+  const list = listOf((input as { cards?: unknown } | null)?.cards, MAX_PROPOSALS, rejected)
+  const cards = list.flatMap((item, index): CardProposal[] => {
+    const fail: Fail = (field, reason) => rejected.push({ index, field, reason })
     const c = (item ?? {}) as Record<string, unknown>
-    const title = typeof c.title === 'string' ? withoutAmounts(c.title).slice(0, 120) : ''
-    if (!title) return []
+    const title = cleanText(c.title, 120, 'title', fail)
+    if (!title) {
+      fail('title', 'brak tytułu')
+      return []
+    }
     const type = CARD_TYPES.find((t) => t === c.type) ?? 'note'
-    const duration = Number(c.duration_min)
-    const value = Number(c.amount)
-    const upper = Number(c.amount_max)
-    const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : 'PLN'
+    if (given(c.type) && type !== c.type) fail('type', 'typ spoza listy — karta będzie notatką')
     const place = typeof c.place === 'string' ? c.place.trim().slice(0, 200) : ''
+    const transport = type === 'transport'
     const destinationName =
-      type === 'transport' && typeof c.destination === 'string'
-        ? c.destination.trim().slice(0, 200)
-        : ''
+      transport && typeof c.destination === 'string' ? c.destination.trim().slice(0, 200) : ''
+    if (!transport && given(c.destination)) fail('destination', 'cel tylko dla transportu')
     const address = typeof c.address === 'string' ? c.address.trim().slice(0, 300) : ''
-    const description = text(c.description, 500)
-    const notes = text(c.notes, 1000)
-    const ticketsUrl = safeUrl(c.tickets_url)
-    const dated = isIsoDate(c.date) && inTrip(c.date, trip)
+    const description = cleanText(c.description, 500, 'description', fail)
+    const notes = cleanText(c.notes, 1000, 'notes', fail)
+    const ticketsUrl = urlOf(c.tickets_url, 'tickets_url', fail)
+    const duration = durationOf(c.duration_min, fail)
+    const amount = amountInput(c, fail)
+
+    let date: string | undefined
+    if (isIsoDate(c.date)) {
+      if (inTrip(c.date, trip)) date = c.date
+      else fail('date', `${outsideTrip(trip)} — karta będzie pomysłem bez dnia`)
+    } else if (given(c.date)) fail('date', REASON.date)
+    let time: string | undefined
+    if (isIsoTime(c.time)) {
+      if (date) time = c.time
+      else fail('time', 'godzina bez dnia — pomysł nie ma godziny')
+    } else if (given(c.time)) fail('time', REASON.time)
+    let endTime: string | undefined
+    if (given(c.end_time)) {
+      if (!isIsoTime(c.end_time)) fail('end_time', REASON.time)
+      else if (transport && time) endTime = c.end_time
+      else fail('end_time', 'przyjazd tylko dla transportu z dniem i godziną odjazdu')
+    }
+    let variantOf: string | undefined
+    if (given(c.variant_of)) {
+      if (typeof c.variant_of === 'string' && /^[\w-]{4,40}$/.test(c.variant_of))
+        variantOf = c.variant_of
+      else fail('variant_of', REASON.card)
+    }
     return [
       {
         type,
         title,
-        ...(dated && { date: c.date as string }),
-        ...(dated && isIsoTime(c.time) && { time: c.time }),
-        ...(dated &&
-          type === 'transport' &&
-          isIsoTime(c.time) &&
-          isIsoTime(c.end_time) && { endTime: c.end_time }),
-        ...(duration > 0 && duration <= 1440 && { durationMin: Math.round(duration) }),
+        ...(date && { date }),
+        ...(time && { time }),
+        ...(endTime && { endTime }),
+        ...(duration && { durationMin: duration }),
         ...(place && { place }),
         ...(destinationName && { destinationName }),
-        ...(value > 0 &&
-          /^[A-Z]{3}$/.test(currency) && { amount: amountOf(value, upper, currency) }),
+        ...(amount && { amount }),
         ...(address && { address }),
         ...(description && { description }),
         ...(notes && { notes }),
         ...(ticketsUrl && { ticketsUrl }),
         ...(c.needs_booking === true && { booking: true }),
-        ...(typeof c.variant_of === 'string' &&
-          /^[\w-]{4,40}$/.test(c.variant_of) && { variantOf: c.variant_of }),
+        ...(variantOf && { variantOf }),
       },
     ]
   })
+  return { cards, rejected }
+}
+
+/**
+ * Odrzucenia jako tekst do wyniku narzędzia: „zmiana 2, pole amount: karta ma już kwotę”. Numery
+ * od 1, jak model liczy elementy swojej listy. Pusto, gdy nic nie odpadło.
+ */
+export function rejectionsNote(noun: string, rejected: Rejection[]): string {
+  if (!rejected.length) return ''
+  return [
+    'Odrzucone (osoba ich nie widzi — nie opisuj ich jako propozycji):',
+    ...rejected.map(
+      (r) => `- ${noun} ${r.index + 1}${r.field ? `, pole ${r.field}` : ''}: ${r.reason}`,
+    ),
+  ].join('\n')
 }
 
 function inTrip(date: string, trip: { startDate?: string | null; endDate?: string | null }) {
@@ -267,43 +375,56 @@ const STATUS_INPUT: Record<string, CardStatus | null> = {
   none: null,
 }
 
-/** Zmiany tylko dla istniejących, niewyrzuconych kart; zmiana bez żadnego pola odpada. */
+/**
+ * Zmiany tylko dla istniejących, niewyrzuconych kart; zmiana bez żadnego pola odpada. Każde
+ * odrzucone pole (zły format, data poza wyjazdem, druga kwota) ma powód w `rejected`.
+ */
 export function normalizeChanges(
   input: unknown,
   cards: CardSnapshot[],
-  trip: { startDate?: string | null; endDate?: string | null } = {},
-): CardChange[] {
-  const raw = (input as { changes?: unknown } | null)?.changes
-  if (!Array.isArray(raw)) return []
+  trip: Trip = {},
+): { changes: CardChange[]; rejected: Rejection[] } {
+  const rejected: Rejection[] = []
+  const list = listOf((input as { changes?: unknown } | null)?.changes, MAX_CHANGES, rejected)
   const live = new Set(cards.filter((c) => !c.deletedAt).map((c) => c.id))
   // Karta, która ma już kwotę w treści: drugiej nie dopisujemy, bo sumy liczyłyby obie.
   const withAmount = new Set(cards.filter((c) => c.amounts?.length).map((c) => c.id))
-  return raw.slice(0, MAX_CHANGES).flatMap((item): CardChange[] => {
+  const changes = list.flatMap((item, index): CardChange[] => {
+    const fail: Fail = (field, reason) => rejected.push({ index, field, reason })
     const c = (item ?? {}) as Record<string, unknown>
     const cardId = typeof c.card_id === 'string' ? c.card_id.replace(/^card:/, '') : ''
-    if (!live.has(cardId)) return []
-    const duration = Number(c.duration_min)
+    if (!live.has(cardId)) {
+      fail('card_id', REASON.card)
+      return []
+    }
+    const duration = durationOf(c.duration_min, fail)
     // Własne klucze: „toString” czy „constructor” dałyby funkcję z Object.prototype jako status.
     const status =
       typeof c.status === 'string' && Object.hasOwn(STATUS_INPUT, c.status)
         ? STATUS_INPUT[c.status]
         : undefined
+    if (status === undefined && given(c.status))
+      fail('status', 'status tylko missing, booked albo none')
     const place = typeof c.place === 'string' ? c.place.trim().slice(0, 200) : ''
     const address = typeof c.address === 'string' ? c.address.trim().slice(0, 300) : ''
-    const appendText = text(c.append_text, 1000)
-    const value = Number(c.amount)
-    const currency = typeof c.currency === 'string' ? c.currency.trim().toUpperCase() : 'PLN'
-    const amount =
-      value > 0 && /^[A-Z]{3}$/.test(currency) && !withAmount.has(cardId)
-        ? amountOf(value, Number(c.amount_max), currency)
-        : undefined
+    const appendText = cleanText(c.append_text, 1000, 'append_text', fail)
+    let amount: Amount | undefined
+    if (given(c.amount) && withAmount.has(cardId)) fail('amount', 'karta ma już kwotę')
+    else amount = amountInput(c, fail)
+    let date: string | undefined
+    if (isIsoDate(c.date)) {
+      if (inTrip(c.date, trip)) date = c.date
+      else fail('date', outsideTrip(trip))
+    } else if (given(c.date)) fail('date', REASON.date)
+    const time = isIsoTime(c.time) ? c.time : undefined
+    if (!time && given(c.time)) fail('time', REASON.time)
     const change: CardChange = {
       cardId,
       ...(typeof c.reason === 'string' &&
         c.reason.trim() && { reason: c.reason.trim().slice(0, 300) }),
-      ...(isIsoDate(c.date) && inTrip(c.date, trip) && { date: c.date }),
-      ...(isIsoTime(c.time) && { time: c.time }),
-      ...(duration > 0 && duration <= 1440 && { durationMin: Math.round(duration) }),
+      ...(date && { date }),
+      ...(time && { time }),
+      ...(duration && { durationMin: duration }),
       ...(status !== undefined && { status }),
       ...(place && { place }),
       ...(address && { address }),
@@ -313,11 +434,22 @@ export function normalizeChanges(
       ...(c.skip === true && { skip: true }),
     }
     const fields = Object.keys(change).filter((k) => k !== 'cardId' && k !== 'reason')
-    return fields.length ? [change] : []
+    if (fields.length) return [change]
+    // Gdy pola odpadły z powodem, ten powód wystarczy; inaczej model nie przysłał niczego.
+    if (!rejected.some((r) => r.index === index)) fail('', 'zmiana bez żadnego pola do zmiany')
+    return []
   })
+  return { changes, rejected }
 }
 
 const MAX_CHECKS = 8
+
+/** Wpis godzin, którego nie da się odczytać (pusty i „zamknięte” to poprawne odpowiedzi). */
+function unreadableHours(text: unknown): boolean {
+  if (typeof text !== 'string') return false
+  const raw = text.trim().toLowerCase()
+  return Boolean(raw) && raw !== 'zamknięte' && raw !== 'closed' && !parseSpans(raw).length
+}
 
 /**
  * Wejście narzędzia `propose_place_check` → zmiany kart: godziny otwarcia i rezerwacja z tej samej
@@ -329,18 +461,33 @@ export function normalizePlaceChecks(
   input: unknown,
   cards: CardSnapshot[],
   now = new Date(),
-): CardChange[] {
-  const raw = (input as { cards?: unknown } | null)?.cards
-  if (!Array.isArray(raw)) return []
+): { changes: CardChange[]; rejected: Rejection[] } {
+  const rejected: Rejection[] = []
+  const list = listOf((input as { cards?: unknown } | null)?.cards, MAX_CHECKS, rejected)
   const live = new Map(cards.filter((c) => !c.deletedAt).map((c) => [c.id, c]))
-  return raw.slice(0, MAX_CHECKS).flatMap((item): CardChange[] => {
+  const changes = list.flatMap((item, index): CardChange[] => {
+    const fail: Fail = (field, reason) => rejected.push({ index, field, reason })
     const c = (item ?? {}) as Record<string, unknown>
     const cardId = typeof c.card_id === 'string' ? c.card_id.replace(/^card:/, '') : ''
     const card = live.get(cardId)
-    if (!card) return []
+    if (!card) {
+      fail('card_id', REASON.card)
+      return []
+    }
+    const exceptions = Array.isArray(c.exceptions) ? (c.exceptions as unknown[]) : []
+    if (
+      (Array.isArray(c.week) && c.week.some(unreadableHours)) ||
+      exceptions.some((e) => unreadableHours((e as { hours?: unknown } | null)?.hours))
+    )
+      fail('week', 'godziny nieczytelne — przedziały HH:MM-HH:MM albo „24h”')
+    if (given(c.tickets_url) && !safeUrl(c.tickets_url)) fail('tickets_url', REASON.url)
+    if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
     const opening = parseOpening(c, now)
     const booking = parseBooking(c, now)
-    if (!opening && !booking) return []
+    if (!opening && !booking) {
+      fail('', 'ani godzin otwarcia, ani rezerwacji')
+      return []
+    }
     const reason = [opening && 'godziny otwarcia', booking && 'rezerwacja']
       .filter(Boolean)
       .join(' i ')
@@ -354,6 +501,7 @@ export function normalizePlaceChecks(
       },
     ]
   })
+  return { changes, rejected }
 }
 
 /**

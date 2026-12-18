@@ -1,6 +1,7 @@
 import type * as Y from 'yjs'
 import { formatAmount } from './amounts'
 import { readAttachments } from './attachments'
+import { type Booking, bookingStale } from './booking'
 import {
   arrivalLabel,
   CARD_STATUS_LABELS,
@@ -8,7 +9,7 @@ import {
   type CardSnapshot,
   variantsByMain,
 } from './cards'
-import { formatDateSpan, formatDayHeader } from './dates'
+import { formatDateSpan, formatDayHeader, formatDayMonth } from './dates'
 import { openingProblem, openingStale, openingSummary } from './opening'
 import {
   cardsOf,
@@ -49,6 +50,8 @@ function cardBlock(
     card.durationMin && `${card.durationMin} min`,
     card.endDate && !card.endTime && `do ${card.endDate}`,
     card.status && CARD_STATUS_LABELS[card.status],
+    // Pominięta zostaje w dniu, ale nie zajmuje czasu i nie liczy się do sum — model musi to wiedzieć.
+    card.skipped && 'pominięta (nie liczy się do sum ani planu)',
     card.location?.name &&
       `miejsce: ${card.location.name}${card.location.address ? ` (${card.location.address})` : ''}${
         card.location.lat !== undefined
@@ -63,6 +66,7 @@ function cardBlock(
     card.opening &&
       `otwarte: ${openingSummary(card.opening)}${openingStale(card.opening) ? ' (sprawdzone dawno — warto sprawdzić ponownie)' : ''}`,
     card.opening?.note,
+    card.booking && bookingLine(card.booking),
     // Kolizję z godzinami liczy aplikacja — model ma ją widzieć, a nie wyliczać od nowa.
     problem && `uwaga: ${problem.label}`,
     twin && `duplikat: card:${twin}`,
@@ -77,6 +81,21 @@ function cardBlock(
   for (const f of files)
     out.push(`  plik: ${f.name} (att:${f.id}, ${f.mime === 'application/pdf' ? 'PDF' : 'zdjęcie'})`)
   return out.join('\n')
+}
+
+/** „bilety: potrzebne do 5 maja · kasa: coopculture.it” albo „bilety: niepotrzebne”. */
+function bookingLine(booking: Booking): string {
+  let host = ''
+  try {
+    host = booking.url ? new URL(booking.url).hostname.replace(/^www\./, '') : ''
+  } catch {}
+  return [
+    `bilety: ${booking.required ? 'potrzebne' : 'niepotrzebne'}${booking.required && booking.by ? ` do ${formatDayMonth(booking.by)}` : ''}${bookingStale(booking) ? ' (sprawdzone dawno — warto sprawdzić ponownie)' : ''}`,
+    host && `kasa: ${host}`,
+    booking.note,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 }
 
 export function tripContext(
