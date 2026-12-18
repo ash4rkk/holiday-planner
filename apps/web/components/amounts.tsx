@@ -4,6 +4,7 @@ import {
   type Amount,
   type CardSnapshot,
   formatAmount,
+  perPersonOf,
   type RateLookup,
   sumByCurrency,
   todayLocal,
@@ -18,22 +19,27 @@ import { rateDate, useRates } from '@/lib/use-rates'
 /**
  * Suma kwot karty w złotych po kursie NBP z daty karty albo `undefined`, gdy nie ma czego
  * przeliczać (wszystko już w złotych) albo brakuje kursu którejś waluty — wtedy lepiej nie
- * pokazywać sumy, która czegoś nie obejmuje.
+ * pokazywać sumy, która czegoś nie obejmuje. Kwoty na osobę zostają osobno („≈ 86 zł / os.”).
  */
-function plnOf(amounts: Amount[], date: string | undefined, rate: RateLookup): Amount | undefined {
+function plnOf(
+  amounts: Amount[],
+  date: string | undefined,
+  rate: RateLookup,
+): Amount[] | undefined {
   if (!amounts.some((a) => a.currency !== 'PLN')) return undefined
   const day = rateDate(date)
-  let low = 0
-  let high = 0
+  const converted: Amount[] = []
   for (const a of amounts) {
     const r = a.currency === 'PLN' ? 1 : rate(a.currency, day)
     if (r === undefined) return undefined
-    low += a.value * r
-    high += (a.max ?? a.value) * r
+    converted.push({
+      value: a.value * r,
+      currency: 'PLN',
+      ...(a.max !== undefined && { max: a.max * r }),
+      ...(a.perPerson && { perPerson: true as const }),
+    })
   }
-  const value = Math.round(low * 100) / 100
-  const max = Math.round(high * 100) / 100
-  return { value, currency: 'PLN', ...(max > value && { max }) }
+  return sumByCurrency(converted)
 }
 
 /**
@@ -72,7 +78,7 @@ export function AmountBadge({
     className,
   )
   if (!pln) return <span className={style}>{text}</span>
-  const plnText = `≈ ${formatAmount(pln)}`
+  const plnText = `≈ ${pln.map(formatAmount).join(' + ')}`
   return (
     <span className={cx('flip', style)} title={`${text} · ${plnText}`}>
       <span aria-hidden={showPln}>{text}</span>
@@ -105,8 +111,8 @@ function useAnimatedNumber(target: number): number {
   return shown
 }
 
-/** Sumy kart w PLN i walucie głównej wyjazdu, po kursach NBP z dat kart. */
-export function useTotals(cards: CardSnapshot[], mainCurrency: string) {
+/** Sumy kart w PLN i walucie głównej wyjazdu, po kursach NBP z dat kart; na osobę × podróżni. */
+export function useTotals(cards: CardSnapshot[], mainCurrency: string, travelers: number) {
   const today = todayLocal()
   const pairs = useMemo(
     () => [
@@ -118,20 +124,26 @@ export function useTotals(cards: CardSnapshot[], mainCurrency: string) {
     [cards, mainCurrency, today],
   )
   const rate = useRates(pairs)
-  return useMemo(() => totals(cards, rate, today, mainCurrency), [cards, rate, today, mainCurrency])
+  return useMemo(
+    () => totals(cards, rate, today, mainCurrency, travelers),
+    [cards, rate, today, mainCurrency, travelers],
+  )
 }
 
-/** „1 230 zł · ≈ 285 €” — zero kwot = nic. */
+/** „1 230 zł · ≈ 285 € · na osobę: 615 zł” — zero kwot = nic. */
 export function TotalsText({
   cards,
   mainCurrency,
+  travelers,
   className,
 }: {
   cards: CardSnapshot[]
   mainCurrency: string
+  /** Podróżni wyjazdu; przy więcej niż jednej osobie dochodzi „na osobę”. */
+  travelers: number
   className?: string
 }) {
-  const t = useTotals(cards, mainCurrency)
+  const t = useTotals(cards, mainCurrency, travelers)
   const pln = useAnimatedNumber(t.pln)
   const main = useAnimatedNumber(t.main?.value ?? 0)
   const any = cards.some((c) => !c.deletedAt && c.amounts?.length)
@@ -150,6 +162,7 @@ export function TotalsText({
         t.main &&
           t.main.value > 0 &&
           `≈ ${formatAmount(range ? t.main : { ...t.main, value: main })}`,
+        travelers > 1 && t.pln > 0 && `na osobę: ${formatAmount(perPersonOf(t, travelers))}`,
         ...t.unconverted.map((a) => `+ ${formatAmount(a)} (bez kursu)`),
       ]
         .filter(Boolean)
@@ -162,8 +175,16 @@ export function TotalsText({
  * Suma dnia w nagłówku: w walucie bazowej wyjazdu, z (i). Najechanie myszą albo dotknięcie pokazuje
  * złotówki (dotknięcie przełącza na stałe, do następnego). Wyjazd w PLN: sama kwota, bez (i).
  */
-export function DayTotal({ cards, mainCurrency }: { cards: CardSnapshot[]; mainCurrency: string }) {
-  const t = useTotals(cards, mainCurrency)
+export function DayTotal({
+  cards,
+  mainCurrency,
+  travelers,
+}: {
+  cards: CardSnapshot[]
+  mainCurrency: string
+  travelers: number
+}) {
+  const t = useTotals(cards, mainCurrency, travelers)
   const [pinned, setPinned] = useState(false)
   const [hover, setHover] = useState(false)
   if (!t.pln && !t.unconverted.length) return null

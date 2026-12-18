@@ -63,6 +63,23 @@ describe('eksport', () => {
   })
 })
 
+describe('eksport: podróżni i kwoty na osobę', () => {
+  it('karta pokazuje „/ os.”, sumy mnożą przez podróżnych, wyjazd ma „na osobę”', () => {
+    const d = new Y.Doc()
+    createCard(d, { type: 'sight', date: '2027-07-14' }, new Date(), 'Muzeum\n/+20 EUR/os')
+    createCard(d, { type: 'stay', date: '2027-07-14' }, new Date(), 'Hotel\n/+300')
+    const md = exportMarkdown(
+      exportModel(d, { ...trip, currencies: [], travelers: 3 }),
+      rate,
+      '2027-07-01',
+    ).replace(/\u00a0/g, ' ')
+    expect(md).toContain('· 20 € / os.*')
+    // 3 × 20 € × 4,3 + 300 zł = 558 zł, na osobę 186 zł.
+    expect(md).toContain('wydatki: 558 zł · na osobę: 186 zł*')
+    expect(md).toContain('dzień 1 · 558 zł')
+  })
+})
+
 describe('nieznany typ karty z dokumentu (BUGS.md #8)', () => {
   it('eksport HTML nie rzuca wyjątku, a typ nie trafia surowo do atrybutu', () => {
     const d = new Y.Doc()

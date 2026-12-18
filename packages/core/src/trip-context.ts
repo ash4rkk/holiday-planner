@@ -1,5 +1,5 @@
 import type * as Y from 'yjs'
-import { formatAmount, sumByCurrency } from './amounts'
+import { formatAmount } from './amounts'
 import { readAttachments } from './attachments'
 import {
   arrivalLabel,
@@ -28,6 +28,8 @@ export type TripMetaForAi = {
   endDate?: string | null
   currencies: string[]
   timezone?: string
+  /** Podróżni wyjazdu — kwoty „na osobę” liczą się razy tyle. */
+  travelers?: number
 }
 
 /** Około 15 tys. tokenów — dalej treść kart jest skracana (najpierw do 3 linii, potem do tytułu). */
@@ -54,7 +56,8 @@ function cardBlock(
           : ''
       }`,
     card.destination?.name && `dokąd: ${card.destination.name}`,
-    card.amounts?.length && `kwoty: ${sumByCurrency(card.amounts).map(formatAmount).join(' + ')}`,
+    // Każda kwota osobno (nie suma): model wskazuje potem konkretną kwotę do podmiany.
+    card.amounts?.length && `kwoty: ${card.amounts.map(formatAmount).join(', ')}`,
     card.linkPreview?.url && `link: ${card.linkPreview.url}`,
     card.pinned && 'przypięta',
     card.opening &&
@@ -120,6 +123,7 @@ export function tripContext(
       [
         `waluty: PLN${trip.currencies.length ? `, ${trip.currencies.join(', ')} (główna: ${trip.currencies[0]})` : ''}`,
         trip.timezone && `strefa czasowa: ${trip.timezone}`,
+        trip.travelers && `podróżni: ${trip.travelers}`,
         Object.keys(rates).length &&
           `kursy NBP (ostatnie): ${Object.entries(rates)
             .map(([c, r]) => `1 ${c} = ${r.toFixed(4)} zł`)

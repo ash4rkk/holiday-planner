@@ -36,7 +36,11 @@ export default async function PublicTripPage({ params }: PageProps<'/p/[token]'>
   if (!trip) notFound()
   const { model, rate, today } = await buildExport(trip, { files: false })
   const main = trip.currencies[0] ?? 'PLN'
-  const total = totalsLine(model.cards.filter(inPlan), rate, today, main)
+  const { travelers } = trip
+  const total = totalsLine(model.cards.filter(inPlan), rate, today, main, {
+    travelers,
+    perPerson: true,
+  })
   const pins: PublicPin[] = model.cards.filter(hasCoords).map((c) => ({
     lat: c.location.lat,
     lng: c.location.lng,
@@ -64,6 +68,7 @@ export default async function PublicTripPage({ params }: PageProps<'/p/[token]'>
           rate,
           today,
           main,
+          { travelers },
         )
         return (
           <section key={s.key} className="flex flex-col gap-1">

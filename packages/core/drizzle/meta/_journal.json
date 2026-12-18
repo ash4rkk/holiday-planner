@@ -169,6 +169,13 @@
       "when": 1797531768888,
       "tag": "0023_odd_hairball",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797611391505,
+      "tag": "0024_complete_quentin_quire",
+      "breakpoints": true
     }
   ]
 }
