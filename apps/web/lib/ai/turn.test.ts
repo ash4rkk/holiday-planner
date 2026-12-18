@@ -159,7 +159,7 @@ describe('tura czatu: kwota na osobę', () => {
       trip,
     ).changes
     expect(changes[0]?.amount).toEqual({ value: 8000, currency: 'HUF', perPerson: true })
-    applyCardChange(doc, changes[0] as CardChange, readCards(doc))
+    applyCardChange(doc, changes[0] as CardChange)
     expect(cardLines(doc, id).join('\n')).toContain('/+8000 HUF/os')
     expect(readCards(doc)[0]?.amounts).toEqual([{ value: 8000, currency: 'HUF', perPerson: true }])
   })
@@ -206,7 +206,7 @@ describe('tura czatu: sprawdzone miejsce (godziny i bilety)', () => {
     expect(changes).toHaveLength(1)
     // Bilet potrzebny, a karta nie jest zarezerwowana → status w tej samej zmianie.
     expect(changes[0]?.status).toBe('missing')
-    expect(applyCardChange(doc, changes[0] as CardChange, readCards(doc))).toBe(true)
+    expect(applyCardChange(doc, changes[0] as CardChange)).toBe(true)
 
     const card = readCards(doc)[0]
     expect(openingSummary(card?.opening as never)).toBe(
@@ -269,7 +269,7 @@ describe('tura czatu: odchudzanie dnia', () => {
       trip,
     ).changes
     expect(changes).toHaveLength(2)
-    for (const change of changes) applyCardChange(doc, change, readCards(doc))
+    for (const change of changes) applyCardChange(doc, change)
     const byId = new Map(readCards(doc).map((c) => [c.id, c]))
     expect(byId.get(a)?.date).toBeUndefined()
     expect(byId.get(b)?.skipped).toBe(true)
@@ -369,7 +369,7 @@ describe('tura czatu: podmiana kwoty i linii', () => {
     })
     expect(rejected).toEqual([])
     expect(changesResult(changes.length, rejected)).not.toContain('Odrzucone')
-    for (const change of changes) applyCardChange(doc, change, readCards(doc))
+    for (const change of changes) applyCardChange(doc, change)
     expect(cardLines(doc, id)).toEqual([
       'Rejs wieczorny po Dunaju',
       'bilet /+25 EUR/os',

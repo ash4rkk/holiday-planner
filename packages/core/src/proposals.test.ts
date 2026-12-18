@@ -4,12 +4,12 @@ import { parseAmounts } from './amounts'
 import { attachFile, readAttachments } from './attachments'
 import { bookingTodo } from './booking'
 import type { CardSnapshot } from './cards'
+import { changeApplied } from './change-fields'
 import {
   amountSyntax,
   applyCardChange,
   type CardChange,
   type CardProposal,
-  changeApplied,
   decisionsNote,
   duplicateOf,
   matchingCard,
@@ -275,7 +275,7 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       { startDate: '2027-07-14', endDate: '2027-07-20' },
     ).changes
     expect(changes[0]?.amount).toEqual({ value: 3000, currency: 'HUF', max: 4000 })
-    expect(applyCardChange(doc, changes[0] as CardChange, readCards(doc))).toBe(true)
+    expect(applyCardChange(doc, changes[0] as CardChange)).toBe(true)
     expect(readCards(doc)[0]?.amounts).toEqual([{ value: 3000, currency: 'HUF', max: 4000 }])
   })
 
@@ -296,7 +296,7 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       readCards(doc),
       {},
     ).changes
-    applyCardChange(doc, toIdeas as CardChange, readCards(doc))
+    applyCardChange(doc, toIdeas as CardChange)
     expect(readCards(doc)[0]?.date).toBeUndefined()
     expect(readCards(doc)[0]?.time).toBeUndefined()
 
@@ -305,7 +305,7 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       readCards(doc),
       {},
     ).changes
-    applyCardChange(doc, skip as CardChange, readCards(doc))
+    applyCardChange(doc, skip as CardChange)
     expect(readCards(doc)[0]?.skipped).toBe(true)
   })
 
@@ -314,11 +314,10 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       type: 'sight',
       location: { name: 'Baszta Rybacka', lat: 47.5, lng: 19.03, mapsUrl: 'https://maps.example' },
     })
-    applyCardChange(
-      doc,
-      { cardId: id, location: { name: 'Baszta Rybacka', address: 'Szentháromság tér' } },
-      readCards(doc),
-    )
+    applyCardChange(doc, {
+      cardId: id,
+      location: { name: 'Baszta Rybacka', address: 'Szentháromság tér' },
+    })
     expect(readCards(doc)[0]?.location).toEqual({
       name: 'Baszta Rybacka',
       address: 'Szentháromság tér',
@@ -333,17 +332,13 @@ describe('zmiany: kwota, do pomysłów, pominięcie', () => {
       type: 'food',
       location: { name: 'Stara knajpa', lat: 47.5, lng: 19.03, mapsUrl: 'https://maps.example' },
     })
-    applyCardChange(
-      doc,
-      { cardId: id, location: { name: 'Nowa knajpa', lat: 47.51, lng: 19.05 } },
-      readCards(doc),
-    )
+    applyCardChange(doc, { cardId: id, location: { name: 'Nowa knajpa', lat: 47.51, lng: 19.05 } })
     expect(readCards(doc)[0]?.location).toEqual({ name: 'Nowa knajpa', lat: 47.51, lng: 19.05 })
   })
 
   it('zmiana karty, której nie ma w dokumencie, mówi, że nic nie zapisała', () => {
     const doc = new Y.Doc()
-    expect(applyCardChange(doc, { cardId: 'nieistnieje', appendText: 'x' }, [])).toBe(false)
+    expect(applyCardChange(doc, { cardId: 'nieistnieje', appendText: 'x' })).toBe(false)
   })
 })
 
@@ -473,7 +468,7 @@ describe('poprawki po przeglądzie AI', () => {
       new Date(),
       'Hotel',
     )
-    expect(applyCardChange(doc, { cardId: id, date: '2026-12-29' }, readCards(doc))).toBe(true)
+    expect(applyCardChange(doc, { cardId: id, date: '2026-12-29' })).toBe(true)
     expect(card(doc, id)).toMatchObject({ date: '2026-12-29', endDate: '2026-12-31' })
   })
 
@@ -505,7 +500,7 @@ describe('poprawki po przeglądzie AI', () => {
     ).changes
     expect(change?.booking).toBeDefined()
     expect(changeApplied(change as CardChange, card(doc, id), cardLines(doc, id))).toBe(false)
-    applyCardChange(doc, change as CardChange, readCards(doc))
+    applyCardChange(doc, change as CardChange)
     expect(changeApplied(change as CardChange, card(doc, id), cardLines(doc, id))).toBe(true)
   })
 
@@ -514,7 +509,7 @@ describe('poprawki po przeglądzie AI', () => {
     const long = `Tytuł\n${'Bardzo długi opis miejsca. '.repeat(12)}`
     const id = createCard(doc, { type: 'sight' }, new Date(), long)
     const change: CardChange = { cardId: id, appendText: 'bilety: https://kasa.example' }
-    applyCardChange(doc, change, readCards(doc))
+    applyCardChange(doc, change)
     expect(card(doc, id).preview).not.toContain('kasa.example')
     expect(changeApplied(change, card(doc, id), cardLines(doc, id))).toBe(true)
   })

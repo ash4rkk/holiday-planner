@@ -4,65 +4,21 @@ import {
   CARD_TYPE_LABELS,
   type CardChange,
   type CardSnapshot,
+  type ChangeRow,
   changePreview,
   type ProposalDecision,
 } from '@planer/core'
 import { Check } from 'lucide-react'
-import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { TYPE_STYLE } from '@/components/card/type-style'
-import { cx } from '@/components/ui'
+import { Clamp, cx } from '@/components/ui'
+import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
 import { useSheet } from '@/lib/use-sheet'
 
 /** Wiersze, które podgląd pokazuje w treści karty, a nie jako „było → będzie”. */
-const IN_TEXT = new Set(['linia', 'dopisek', 'tytuł'])
-
-/**
- * Tekst ucięty do kilku wierszy z „…więcej”; przycisk pojawia się tylko, gdy coś naprawdę ucięto.
- */
-export function Clamp({
-  children,
-  lines = 3,
-  className,
-}: {
-  children: ReactNode
-  lines?: 2 | 3 | 4
-  className?: string
-}) {
-  const ref = useRef<HTMLSpanElement>(null)
-  const [open, setOpen] = useState(false)
-  const [cut, setCut] = useState(false)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (el && !open) setCut(el.scrollHeight > el.clientHeight + 1)
-  })
-  return (
-    <span className={cx('block min-w-0', className)}>
-      <span
-        ref={ref}
-        className={cx(
-          'block break-words',
-          !open && { 2: 'line-clamp-2', 3: 'line-clamp-3', 4: 'line-clamp-4' }[lines],
-        )}
-      >
-        {children}
-      </span>
-      {cut && !open && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation()
-            setOpen(true)
-          }}
-          className="hit text-xs text-accent"
-        >
-          …więcej
-        </button>
-      )}
-    </span>
-  )
-}
+const IN_TEXT = new Set<ChangeRow['key']>(['line', 'append', 'title'])
 
 /**
  * Szybki podgląd karty ze zmianą od AI: arkusz od dołu nad czatem, cała treść tylko do odczytu,
@@ -84,8 +40,8 @@ export function ChangePreviewSheet({
   change: CardChange
   /** Treść karty (`cardLines`). */
   lines: string[]
-  /** Wiersze „było → będzie” z czatu. */
-  rows: [string, string, string][]
+  /** Wiersze „było → będzie” (`changeRows`). */
+  rows: ChangeRow[]
   state?: ProposalDecision
   /** Ostrzeżenie nad przyciskami (np. karta zmieniona po propozycji). */
   warning?: ReactNode
@@ -100,7 +56,7 @@ export function ChangePreviewSheet({
   const scroller = useRef<HTMLDivElement>(null)
   const marked = useRef<HTMLLIElement>(null)
   const preview = useMemo(() => changePreview(lines, change), [lines, change])
-  const fields = rows.filter(([label]) => !IN_TEXT.has(label))
+  const fields = rows.filter((row) => !IN_TEXT.has(row.key))
   const style = TYPE_STYLE[card.type]
   const Icon = style.icon
 
@@ -114,19 +70,11 @@ export function ChangePreviewSheet({
   }, [])
 
   // Esc zamyka sam podgląd; czat pod spodem zostaje (jego nasłuch jest na `document`).
-  useEffect(() => {
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      dismiss()
-    }
-    window.addEventListener('keydown', escape, true)
-    return () => window.removeEventListener('keydown', escape, true)
-  }, [dismiss])
+  useDismiss(true, dismiss, undefined, { capture: true })
 
   const firstMark = preview.findIndex((l) => l.kind !== 'same')
 
-  // Portal do `body`, nad czatem (`--z-panel`); `data-dismiss-keep`, żeby dotknięcie nie zamykało czatu.
+  // Portal do `body`, nad czatem (`--z-dialog`); `data-dismiss-keep`, żeby dotknięcie nie zamykało czatu.
   return createPortal(
     <div ref={wrap} data-dismiss-keep>
       <button
@@ -159,14 +107,14 @@ export function ChangePreviewSheet({
           {change.reason && <p className="mb-2 text-xs text-subtle">{change.reason}</p>}
           {fields.length > 0 && (
             <ul className="island mb-3 flex flex-col gap-1 p-2 text-sm">
-              {fields.map(([label, before, after], i) => (
-                // Etykiety się powtarzają („dzień” i „do pomysłów”).
-                <li key={i} className="flex gap-2">
-                  <span className="w-16 shrink-0 text-subtle">{label}</span>
+              {fields.map((row, i) => (
+                // Klucze się powtarzają (kwota podmieniona i dopisana) — kolejność jest stała.
+                <li key={`${row.key}-${i}`} className="flex gap-2">
+                  <span className="w-16 shrink-0 text-subtle">{row.label}</span>
                   <span className="min-w-0 flex-1 break-words">
-                    {before && <span className="text-subtle line-through">{before}</span>}
-                    {before && ' → '}
-                    <span className="font-bold text-blue">{after}</span>
+                    {row.before && <span className="text-subtle line-through">{row.before}</span>}
+                    {row.before && ' → '}
+                    <span className="font-bold text-text">{row.after}</span>
                   </span>
                 </li>
               ))}
@@ -182,7 +130,7 @@ export function ChangePreviewSheet({
                   className={cx(
                     'rounded-small px-2 py-0.5',
                     line.kind === 'old' && 'text-subtle line-through',
-                    line.kind === 'new' && 'bg-blue/10 text-text',
+                    line.kind === 'new' && 'bg-active text-text',
                     line.kind === 'same' && 'text-muted',
                   )}
                 >
@@ -220,7 +168,7 @@ export function ChangePreviewSheet({
                   onApply()
                   dismiss()
                 }}
-                className="press min-h-11 rounded-small bg-blue text-sm font-bold text-bg"
+                className="press min-h-11 rounded-small bg-accent text-sm font-bold text-on-accent"
               >
                 zastosuj
               </button>

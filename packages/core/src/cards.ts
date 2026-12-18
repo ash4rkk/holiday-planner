@@ -1,7 +1,7 @@
 import type { AiSource } from './ai-cost'
 import type { Amount } from './amounts'
 import type { Booking } from './booking'
-import { daysBetween, formatShortDate } from './dates'
+import { clockMin, daysBetween, formatShortDate } from './dates'
 import type { OpeningHours } from './opening'
 import type { TravelMode } from './route-plan'
 
@@ -195,8 +195,6 @@ export function byDayPlace(
 }
 
 export const TRASH_DAYS = 30
-
-const clockMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
 
 /**
  * Ile minut trwa karta: transport z przyjazdem — od odjazdu do przyjazdu (zegary lokalne, tak jak

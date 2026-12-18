@@ -17,8 +17,9 @@ import {
   type CardType,
   type EditableCardFields,
 } from './cards'
-import { type ChangeBefore, changeBefore } from './change-stale'
-import { addDays, daysBetween, isIsoDate, isIsoTime } from './dates'
+import { type ChangeBefore, changeBefore } from './change-fields'
+import { changePatch } from './change-patch'
+import { addDays, isIsoDate, isIsoTime } from './dates'
 import { type OpeningHours, parseOpening, parseSpans } from './opening'
 import {
   appendCardText,
@@ -563,10 +564,7 @@ export function normalizeChanges(
       ...(clearTime && card.time && { time: null }),
       ...(duration && { durationMin: duration }),
       ...(clearDuration && card.durationMin && { durationMin: null }),
-      ...(status !== undefined && { status }),
-      ...(status === undefined &&
-        booking?.required &&
-        card.status !== 'booked' && { status: 'missing' as const }),
+      ...(status !== undefined ? { status } : bookingStatus(booking, card)),
       ...(booking && { booking }),
       ...(place && { place }),
       ...(address && { address }),
@@ -697,6 +695,19 @@ function bookingOf(
   }
 }
 
+/**
+ * Status z rezerwacji: bilet potrzebny, a karta nie jest zarezerwowana → od razu „do rezerwacji”
+ * (osoba widzi to w tej samej zmianie); niepotrzebny → karta przestaje się o niego dopraszać.
+ */
+function bookingStatus(
+  booking: Booking | undefined,
+  card: CardSnapshot,
+): { status?: CardStatus | null } {
+  if (booking?.required && card.status !== 'booked') return { status: 'missing' }
+  if (booking?.required === false && card.status === 'missing') return { status: null }
+  return {}
+}
+
 /** Linia treści z kwotą `old` podmienioną na `next` albo undefined, gdy nie ma jej dokładnie raz. */
 export function lineWithAmount(lines: string[], old: Amount, next: Amount) {
   const hits = lines.flatMap((line) =>
@@ -759,16 +770,14 @@ export function normalizePlaceChecks(
     const reason = [opening && 'godziny otwarcia', booking && 'rezerwacja']
       .filter(Boolean)
       .join(' i ')
-    return [
-      {
-        cardId,
-        ...(opening && { opening }),
-        ...(booking && { booking }),
-        ...(booking?.required && card.status !== 'booked' && { status: 'missing' as const }),
-        reason: `${reason} ze strony obiektu`,
-        before: changeBefore({ cardId, opening, booking }, card),
-      },
-    ]
+    const change: CardChange = {
+      cardId,
+      ...(opening && { opening }),
+      ...(booking && { booking }),
+      ...bookingStatus(booking, card),
+      reason: `${reason} ze strony obiektu`,
+    }
+    return [{ ...change, before: changeBefore(change, card) }]
   })
   return { changes, rejected }
 }
@@ -776,84 +785,12 @@ export function normalizePlaceChecks(
 /**
  * Stosuje zatwierdzoną zmianę do dokumentu (w przeglądarce, po „zastosuj”). `false` = nic nie
  * zapisano (nie ma karty albo treść jest innego typu) — wtedy czat musi powiedzieć prawdę zamiast
- * „zastosowano”. Miejsce karty podmieniamy zachowawczo: link do Map i współrzędne zostają, gdy
- * zmiana ich nie przyniosła.
+ * „zastosowano”. Pola karty ze skutkami zmiany liczy `changePatch`.
  */
-export function applyCardChange(
-  doc: Y.Doc,
-  change: CardChange,
-  cards: CardSnapshot[] = [],
-): boolean {
-  const patch: Partial<EditableCardFields> = {}
+export function applyCardChange(doc: Y.Doc, change: CardChange): boolean {
   const map = cardsOf(doc).get(change.cardId) as Y.Map<unknown> | undefined
-  if (change.date) {
-    patch.date = change.date
-    // Nocleg i przejazd przez noc przenosimy w całości: koniec przesuwa się o tyle samo dni,
-    // inaczej nocleg 26–28 przeniesiony na 29 kończyłby się przed początkiem.
-    const from = map?.get('date')
-    const end = map?.get('endDate')
-    if (isIsoDate(from) && isIsoDate(end) && !change.toIdeas)
-      patch.endDate = addDays(end, daysBetween(from, change.date))
-  }
-  if (change.time !== undefined) patch.time = change.time ?? undefined
-  const current = map && readCard(change.cardId, map)
-  const day = change.date ?? current?.date
-  if (current?.type === 'transport' && day) {
-    if (change.endTime) {
-      // Przyjazd przed odjazdem to następny dzień (nocny pociąg); inaczej ten sam.
-      const departure = change.time || current.time || '00:00'
-      patch.endTime = change.endTime
-      patch.endDate = change.endTime < departure ? addDays(day, 1) : undefined
-    } else if (change.time && current.time && current.endTime) {
-      // Nowy odjazd bez nowego przyjazdu: przejazd trwa tyle samo, więc przyjazd przesuwa się o
-      // tyle samo (także przez północ).
-      const offset =
-        current.date && current.endDate ? daysBetween(current.date, current.endDate) : 0
-      const arrival =
-        offset * 1440 + clockMin(current.endTime) + clockMin(change.time) - clockMin(current.time)
-      const days = Math.floor(arrival / 1440)
-      patch.endTime = clockOf(arrival - days * 1440)
-      patch.endDate = days > 0 ? addDays(day, days) : undefined
-    }
-  }
-  if (change.type) {
-    patch.type = change.type
-    // Z transportu na inny typ: przyjazd i cel nie mają już sensu, a koniec wynikał z przyjazdu.
-    if (current?.type === 'transport' && change.type !== 'transport') {
-      patch.endTime = undefined
-      patch.destination = undefined
-      if (current.endTime) patch.endDate = undefined
-    }
-  }
-  if (change.pinned !== undefined) patch.pinned = change.pinned
-  if (change.endDate) patch.endDate = change.endDate
-  const destination =
-    change.destination ?? (change.destinationName ? { name: change.destinationName } : undefined)
-  if (destination) patch.destination = destination
-  if (change.durationMin !== undefined) patch.durationMin = change.durationMin ?? undefined
-  if (change.status !== undefined) patch.status = change.status ?? undefined
-  if (change.location) {
-    const before = cards.find((c) => c.id === change.cardId)?.location
-    // Ta sama nazwa (AI dopisało tylko adres): link do Map i współrzędne karty zostają. Inne
-    // miejsce: bierzemy je w całości, bo stare współrzędne wskazywałyby nie to, co nazwa.
-    const same = before && plain(before.name) === plain(change.location.name)
-    patch.location = same
-      ? {
-          ...(before.mapsUrl && { mapsUrl: before.mapsUrl }),
-          ...(before.lat !== undefined && { lat: before.lat, lng: before.lng }),
-          ...change.location,
-        }
-      : change.location
-  }
-  if (change.toIdeas) {
-    patch.date = undefined
-    patch.time = undefined
-    patch.endDate = undefined
-    patch.endTime = undefined
-  }
-  if (change.skip !== undefined) patch.skipped = change.skip || undefined
-  if (change.opening) patch.opening = change.opening
-  if (change.booking) patch.booking = change.booking
+  if (!map) return false
+  const patch = changePatch(change, readCard(change.cardId, map))
   const appended = [change.appendText, change.amount && amountSyntax(change.amount)]
     .filter(Boolean)
     .join('\n')
@@ -866,13 +803,9 @@ export function applyCardChange(
       ok = Boolean(hit && replaceCardLine(doc, change.cardId, hit.line, hit.next)) && ok
     }
     if (change.title) {
-      // Tytuł = pierwsza niepusta linia; jej kwota zostaje (zmienia się tylko polem kwoty).
       const first = cardLines(doc, change.cardId)[0]
       if (first === undefined) ok = appendCardText(doc, change.cardId, change.title) && ok
-      else {
-        const kept = amountSpans(first).map((s) => first.slice(s.start, s.end))
-        ok = replaceCardLine(doc, change.cardId, first, [change.title, ...kept].join(' ')) && ok
-      }
+      else ok = replaceCardLine(doc, change.cardId, first, titleLine(first, change.title)) && ok
     }
     for (const { old, new: next } of change.replaceLines ?? [])
       ok = replaceCardLine(doc, change.cardId, old, next) && ok
@@ -881,46 +814,10 @@ export function applyCardChange(
   return ok
 }
 
-const clockMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
-const clockOf = (min: number) =>
-  `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
-
-/**
- * Czy karta ma już wszystko ze zmiany (zastosowana albo zmieniona ręcznie). `lines` to pełna treść
- * karty (`cardLines`) — dopisek bywa na końcu długiej treści, poza uciętym `preview`. Zmiana bez
- * żadnego sprawdzalnego pola nie jest „już w karcie”.
- */
-export function changeApplied(change: CardChange, card: CardSnapshot, lines: string[]): boolean {
-  const text = lines.join('\n')
-  return (
-    (!change.date || card.date === change.date) &&
-    (change.time === undefined || (card.time ?? null) === change.time) &&
-    (change.durationMin === undefined || (card.durationMin ?? null) === change.durationMin) &&
-    (!change.type || card.type === change.type) &&
-    (change.pinned === undefined || card.pinned === change.pinned) &&
-    (change.status === undefined || (card.status ?? null) === change.status) &&
-    (!change.location || card.location?.name === change.location.name) &&
-    (!change.appendText ||
-      change.appendText
-        .split('\n')
-        .filter((l) => l.trim())
-        .every((l) => text.includes(l.trim()))) &&
-    (!change.amount || Boolean(card.amounts?.length)) &&
-    (!change.replaceAmount ||
-      card.amounts.some((a) => sameAmount(a, (change.replaceAmount as { new: Amount }).new))) &&
-    (!change.opening || card.opening?.checkedAt === change.opening.checkedAt) &&
-    (!change.booking || card.booking?.checkedAt === change.booking.checkedAt) &&
-    (!change.title || withoutAmounts(card.title) === change.title) &&
-    (change.replaceLines ?? []).every((r) =>
-      r.new ? lines.some((l) => l.trim() === r.new) : !lines.some((l) => l.trim() === r.old),
-    ) &&
-    (!change.endDate || card.endDate === change.endDate) &&
-    (!change.endTime || card.endTime === change.endTime) &&
-    (!(change.destination ?? change.destinationName) ||
-      card.destination?.name === (change.destination?.name ?? change.destinationName)) &&
-    (!change.toIdeas || !card.date) &&
-    (change.skip === undefined || Boolean(card.skipped) === change.skip)
-  )
+/** Tytuł = pierwsza niepusta linia; jej kwoty zostają doklejone na końcu (zmienia je tylko pole kwoty). */
+export function titleLine(first: string, title: string): string {
+  const kept = amountSpans(first).map((s) => first.slice(s.start, s.end))
+  return [title, ...kept].join(' ')
 }
 
 // ---------- duplikaty kart ----------

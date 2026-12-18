@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { applyCardChange, type CardChange, changeApplied, normalizeChanges } from './proposals'
+import { changeApplied } from './change-fields'
+import { applyCardChange, type CardChange, normalizeChanges } from './proposals'
 import { addVariant, cardLines, createCard, readCards } from './trip-doc'
 
 // Rozbudowane propose_changes: wszystko, co AI może zaproponować w istniejącej karcie, przez
@@ -26,7 +27,7 @@ function propose(doc: Y.Doc, id: string, fields: Record<string, unknown>) {
 /** Zatwierdzenie: zastosuj i sprawdź, że karta ma już zmianę. */
 function apply(doc: Y.Doc, change: CardChange | undefined) {
   if (!change) throw new Error('brak zmiany')
-  expect(applyCardChange(doc, change, readCards(doc))).toBe(true)
+  expect(applyCardChange(doc, change)).toBe(true)
   const card = readCards(doc).find((c) => c.id === change.cardId)
   if (!card) throw new Error('brak karty')
   expect(changeApplied(change, card, cardLines(doc, card.id))).toBe(true)
@@ -378,7 +379,55 @@ describe('odrzucenia: wariant i pomysł', () => {
       type: 'note',
       skip: true,
     })
-    applyCardChange(doc, changes[0] as CardChange, readCards(doc))
+    applyCardChange(doc, changes[0] as CardChange)
     expect(card(doc, id)?.deletedAt).toBeUndefined()
+  })
+})
+
+describe('skutki zmiany liczone przy zastosowaniu', () => {
+  it('zmiana typu na transport z przyjazdem zapisuje przyjazd', () => {
+    const { doc, id } = setup('Rejs', { type: 'sight', date: '2027-07-14', time: '22:00' })
+    const { changes, rejected } = propose(doc, id, { type: 'transport', end_time: '06:00' })
+    expect(rejected).toEqual([])
+    expect(apply(doc, changes[0])).toMatchObject({
+      type: 'transport',
+      endTime: '06:00',
+      endDate: '2027-07-15',
+    })
+  })
+
+  it('nowy przyjazd w kilkudniowym przejeździe zostawia dzień końca', () => {
+    const { doc, id } = setup('Kolej transsyberyjska', {
+      type: 'transport',
+      date: '2027-07-14',
+      time: '10:00',
+      endTime: '08:00',
+      endDate: '2027-07-17',
+    })
+    const { changes } = propose(doc, id, { end_time: '09:30' })
+    expect(changes[0]?.before).toMatchObject({ endTime: '08:00', endDate: '2027-07-17' })
+    expect(apply(doc, changes[0])).toMatchObject({ endTime: '09:30', endDate: '2027-07-17' })
+  })
+
+  it('usunięcie godziny odjazdu usuwa przyjazd i koniec z niego', () => {
+    const { doc, id } = setup('Pociąg', {
+      type: 'transport',
+      date: '2027-07-14',
+      time: '22:00',
+      endTime: '06:00',
+      endDate: '2027-07-15',
+    })
+    const { changes } = propose(doc, id, { time: '' })
+    const after = apply(doc, changes[0])
+    expect(after.time).toBeUndefined()
+    expect(after.endTime).toBeUndefined()
+    expect(after.endDate).toBeUndefined()
+  })
+
+  it('bilet niepotrzebny zdejmuje „do rezerwacji”', () => {
+    const { doc, id } = setup('Park', { type: 'sight', status: 'missing' })
+    const { changes } = propose(doc, id, { needs_booking: false })
+    expect(changes[0]?.status).toBeNull()
+    expect(apply(doc, changes[0]).status).toBeUndefined()
   })
 })
