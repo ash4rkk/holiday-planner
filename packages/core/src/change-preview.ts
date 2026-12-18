@@ -1,5 +1,4 @@
-import { amountSpans } from './amounts'
-import { amountSyntax, type CardChange, lineWithAmount } from './proposals'
+import { amountSyntax, type CardChange, lineWithAmount, titleLine } from './proposals'
 
 /** Linia podglądu: bez zmian, stara (przekreślona) albo nowa (zaznaczona). */
 export type PreviewLine = { text: string; kind: 'same' | 'old' | 'new' }
@@ -30,10 +29,7 @@ export function changePreview(lines: string[], change: CardChange): PreviewLine[
     // Tytuł = pierwsza linia; jej kwoty zostają doklejone na końcu (jak w `applyCardChange`).
     const first = current()[0]
     if (first === undefined) out.push({ text: change.title, kind: 'new' })
-    else {
-      const kept = amountSpans(first).map((s) => first.slice(s.start, s.end))
-      replace(indexOf(first), [change.title, ...kept].join(' '))
-    }
+    else replace(indexOf(first), titleLine(first, change.title))
   }
   for (const { old, new: next } of change.replaceLines ?? []) replace(indexOf(old), next)
   const appended = [change.appendText, change.amount && amountSyntax(change.amount)]
