@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
-import { changeStale } from './change-stale'
+import type { CardSnapshot } from './cards'
+import { changeRows, changeStale } from './change-fields'
 import {
   applyCardChange,
   type CardChange,
@@ -55,7 +56,7 @@ describe('changeStale', () => {
     const change = propose(doc, id, { time: '12:00', date: '2027-07-16' })
     updateCard(doc, id, { time: '12:00' })
     expect(stale(doc, change)).toEqual([])
-    applyCardChange(doc, change, readCards(doc))
+    applyCardChange(doc, change)
     expect(stale(doc, change)).toEqual([])
   })
 
@@ -136,5 +137,85 @@ describe('changeStale', () => {
       now: 'niepotrzebne',
       wants: 'potrzebne · do 1 lip',
     })
+  })
+
+  it('sprawdzenie miejsca: status ustawiony ręcznie po propozycji „do rezerwacji”', () => {
+    const { doc, id } = setup('Muzeum', { type: 'sight', date: '2027-07-15' })
+    const [check] = normalizePlaceChecks(
+      { cards: [{ card_id: id, needs_booking: true }] },
+      readCards(doc),
+      NOW,
+    ).changes
+    if (!check) throw new Error('brak zmiany')
+    expect(check.before).toMatchObject({ status: null })
+    updateCard(doc, id, { status: 'booked' })
+    expect(stale(doc, check)).toContainEqual({
+      label: 'status',
+      before: 'bez statusu',
+      now: 'zarezerwowane',
+      wants: 'do rezerwacji',
+    })
+  })
+
+  it('przyjazd przesuwany z odjazdem: ręczna zmiana przyjazdu czyni zmianę nieaktualną', () => {
+    const { doc, id } = setup('Pociąg', {
+      type: 'transport',
+      date: '2027-07-14',
+      time: '10:00',
+      endTime: '12:00',
+    })
+    const change = propose(doc, id, { time: '11:00' })
+    expect(change.before).toMatchObject({ time: '10:00', endTime: '12:00' })
+    updateCard(doc, id, { endTime: '12:30' })
+    expect(stale(doc, change)).toEqual([
+      { label: 'przyjazd', before: '12:00', now: '12:30', wants: '13:30' },
+    ])
+  })
+})
+
+describe('changeRows', () => {
+  const card = (doc: Y.Doc, id: string) => readCards(doc).find((c) => c.id === id) as CardSnapshot
+
+  it('pokazuje też skutki: przyjazd przesunięty z odjazdem i koniec przeniesiony z dniem', () => {
+    const train = setup('Pociąg', {
+      type: 'transport',
+      date: '2027-07-14',
+      time: '22:00',
+      endTime: '23:30',
+    })
+    const later = propose(train.doc, train.id, { time: '23:00' })
+    expect(changeRows(later, card(train.doc, train.id))).toEqual([
+      { key: 'time', label: 'godzina', before: '22:00', after: '23:00' },
+      { key: 'endDate', label: 'koniec', before: '—', after: '15 lip' },
+      { key: 'endTime', label: 'przyjazd', before: '23:30', after: '00:30' },
+    ])
+    const hotel = setup('Hotel', { type: 'stay', date: '2027-07-14', endDate: '2027-07-16' })
+    const moved = propose(hotel.doc, hotel.id, { date: '2027-07-15' })
+    expect(changeRows(moved, card(hotel.doc, hotel.id)).map((r) => [r.label, r.after])).toEqual([
+      ['dzień', '15 lip'],
+      ['koniec', '17 lip'],
+    ])
+  })
+
+  it('zmiana z transportu: przyjazd i cel znikają; treść osobno z kluczem', () => {
+    const { doc, id } = setup('Rejs\nkoja 12', {
+      type: 'transport',
+      date: '2027-07-14',
+      time: '22:00',
+      endTime: '06:00',
+      endDate: '2027-07-15',
+      destination: { name: 'Sztokholm' },
+    })
+    const change = propose(doc, id, {
+      type: 'sight',
+      replace_line: [{ old: 'koja 12', new: 'koja 14' }],
+    })
+    expect(changeRows(change, card(doc, id)).map((r) => [r.key, r.before, r.after])).toEqual([
+      ['endDate', '15 lip', '—'],
+      ['endTime', '06:00', 'bez przyjazdu'],
+      ['destination', 'Sztokholm', 'bez celu'],
+      ['type', 'transport', 'atrakcja'],
+      ['line', 'koja 12', 'koja 14'],
+    ])
   })
 })

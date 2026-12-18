@@ -1,7 +1,7 @@
 import type * as Y from 'yjs'
 import { formatAmount } from './amounts'
 import { readAttachments } from './attachments'
-import { type Booking, bookingStale } from './booking'
+import { type Booking, bookingHost, bookingStale } from './booking'
 import {
   arrivalLabel,
   CARD_STATUS_LABELS,
@@ -66,7 +66,7 @@ function cardBlock(
     card.opening &&
       `otwarte: ${openingSummary(card.opening)}${openingStale(card.opening) ? ' (sprawdzone dawno — warto sprawdzić ponownie)' : ''}`,
     card.opening?.note,
-    card.booking && bookingLine(card.booking),
+    card.booking && bookingForAi(card.booking),
     // Kolizję z godzinami liczy aplikacja — model ma ją widzieć, a nie wyliczać od nowa.
     problem && `uwaga: ${problem.label}`,
     twin && `duplikat: card:${twin}`,
@@ -84,11 +84,8 @@ function cardBlock(
 }
 
 /** „bilety: potrzebne do 5 maja · kasa: coopculture.it” albo „bilety: niepotrzebne”. */
-function bookingLine(booking: Booking): string {
-  let host = ''
-  try {
-    host = booking.url ? new URL(booking.url).hostname.replace(/^www\./, '') : ''
-  } catch {}
+function bookingForAi(booking: Booking): string {
+  const host = bookingHost(booking)
   return [
     `bilety: ${booking.required ? 'potrzebne' : 'niepotrzebne'}${booking.required && booking.by ? ` do ${formatDayMonth(booking.by)}` : ''}${bookingStale(booking) ? ' (sprawdzone dawno — warto sprawdzić ponownie)' : ''}`,
     host && `kasa: ${host}`,

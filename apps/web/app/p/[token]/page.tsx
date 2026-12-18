@@ -3,10 +3,10 @@ import {
   CARD_TYPE_LABELS,
   type CardType,
   cardMeta,
+  exportTotals,
   formatDateSpan,
   hasCoords,
   inPlan,
-  totalsLine,
 } from '@planer/core'
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
@@ -35,12 +35,7 @@ export default async function PublicTripPage({ params }: PageProps<'/p/[token]'>
   const trip = await tripForToken((await params).token)
   if (!trip) notFound()
   const { model, rate, today } = await buildExport(trip, { files: false })
-  const main = trip.currencies[0] ?? 'PLN'
-  const { travelers } = trip
-  const total = totalsLine(model.cards.filter(inPlan), rate, today, main, {
-    travelers,
-    perPerson: true,
-  })
+  const { total, day } = exportTotals(model, rate, today)
   const pins: PublicPin[] = model.cards.filter(hasCoords).map((c) => ({
     lat: c.location.lat,
     lng: c.location.lng,
@@ -63,13 +58,7 @@ export default async function PublicTripPage({ params }: PageProps<'/p/[token]'>
       <PublicMap pins={pins} />
 
       {model.sections.map((s) => {
-        const dayTotal = totalsLine(
-          s.cards.map((c) => c.card),
-          rate,
-          today,
-          main,
-          { travelers },
-        )
+        const dayTotal = day(s)
         return (
           <section key={s.key} className="flex flex-col gap-1">
             <h2 className="flex items-baseline gap-2 px-3 pt-3 text-sm font-bold">

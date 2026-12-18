@@ -7,11 +7,14 @@ import { type RefObject, useEffect, useRef } from 'react'
  * Dotknięcie liczy się na `pointerdown`, więc puszczenie palca, które menu otworzyło, go nie zamyka.
  * Warstwy otwarte z wnętrza okienka, ale narysowane w portalu (podgląd pliku, okno potwierdzenia),
  * mają `data-dismiss-keep` — dotknięcie w nich nie jest „obok”.
+ * `capture`: Esc łapany przed innymi (faza przechwytywania na `window`) i niepuszczany dalej —
+ * warstwa nad innym okienkiem (podgląd nad czatem) zamyka wtedy tylko siebie.
  */
 export function useDismiss(
   active: boolean,
   onClose: () => void,
   ref?: RefObject<HTMLElement | null>,
+  { capture = false }: { capture?: boolean } = {},
 ) {
   const close = useRef(onClose)
   close.current = onClose
@@ -27,11 +30,12 @@ export function useDismiss(
       if (target.closest?.('[data-dismiss-keep]')) return
       if (ref?.current && !ref.current.contains(target)) close.current()
     }
-    document.addEventListener('keydown', escape)
+    const keys = capture ? window : document
+    keys.addEventListener('keydown', escape as EventListener, capture)
     if (ref) document.addEventListener('pointerdown', outside)
     return () => {
-      document.removeEventListener('keydown', escape)
+      keys.removeEventListener('keydown', escape as EventListener, capture)
       document.removeEventListener('pointerdown', outside)
     }
-  }, [active, ref])
+  }, [active, ref, capture])
 }

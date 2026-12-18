@@ -407,25 +407,7 @@ function place(v: unknown): CardSnapshot['location'] {
 export function fragmentLines(fragment: Y.XmlFragment | Y.XmlElement): string[] {
   // Karta bez treści (pole `content` od klienta innego typu) nie może wywrócić readCards.
   if (!(fragment instanceof Y.XmlFragment)) return []
-  const lines: string[] = []
-  const walk = (node: Y.XmlFragment | Y.XmlElement) => {
-    let text = ''
-    let hasText = false
-    for (const child of node.toArray()) {
-      if (child instanceof Y.XmlText) {
-        hasText = true
-        for (const op of child.toDelta() as { insert: unknown }[]) {
-          if (typeof op.insert === 'string') text += op.insert
-        }
-      } else if (child instanceof Y.XmlElement) {
-        if (child.nodeName === 'hardBreak') text += ' '
-        else walk(child)
-      }
-    }
-    if (hasText) lines.push(text.trim())
-  }
-  walk(fragment)
-  return lines.filter(Boolean)
+  return textBlocks(fragment).map((b) => b.line)
 }
 
 /** Stare karty: „zaliczone” to rzecz załatwiona, a status „pomysł” już nie istnieje. */

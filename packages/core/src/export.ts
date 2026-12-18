@@ -8,7 +8,7 @@ import {
   totals,
 } from './amounts'
 import { readAttachments } from './attachments'
-import { bookingTodo } from './booking'
+import { bookingHost, bookingTodo } from './booking'
 import {
   arrivalLabel,
   CARD_STATUS_LABELS,
@@ -35,8 +35,8 @@ export type ExportTrip = {
   startDate?: string | null
   endDate?: string | null
   currencies: string[]
-  /** Podróżni — kwoty na osobę liczą się razy tyle (brak = 1). */
-  travelers?: number
+  /** Podróżni — kwoty na osobę liczą się razy tyle. */
+  travelers: number
 }
 export type ExportCard = { card: CardSnapshot; blocks: Block[]; files: string[] }
 export type ExportSection = { key: string; heading: string; date?: string; cards: ExportCard[] }
@@ -89,7 +89,7 @@ export function cardMeta(card: CardSnapshot): string[] {
     !card.endTime && card.endDate && `do ${formatShortDate(card.endDate)}`,
     card.status && CARD_STATUS_LABELS[card.status],
     openingLine(card),
-    bookingLine(card),
+    bookingExportLine(card),
     card.location?.name &&
       `⌖ ${card.location.name}${card.location.address ? `, ${card.location.address}` : ''}`,
     card.destination?.name && `→ ${card.destination.name}`,
@@ -98,10 +98,10 @@ export function cardMeta(card: CardSnapshot): string[] {
 }
 
 /** Rezerwacja w jednej linii: co zostało do załatwienia i gdzie kupić. */
-function bookingLine(card: CardSnapshot): string | undefined {
+function bookingExportLine(card: CardSnapshot): string | undefined {
   const booking = card.booking
   if (!booking?.required) return undefined
-  const host = booking.url && new URL(booking.url).host.replace(/^www\./, '')
+  const host = bookingHost(booking)
   const todo = bookingTodo(card, todayIn())
   // Samo „do rezerwacji” mówi już status karty — tu dokładamy tylko termin i adres kasy.
   return (
@@ -120,7 +120,7 @@ export function totalsLine(
   rate: RateLookup,
   today: string,
   main: string,
-  { travelers = 1, perPerson = false }: { travelers?: number; perPerson?: boolean } = {},
+  { travelers, perPerson = false }: { travelers: number; perPerson?: boolean },
 ): string | undefined {
   if (!cards.some((c) => c.amounts?.length)) return undefined
   const t = totals(cards, rate, today, main, travelers)
@@ -139,27 +139,36 @@ export function totalsLine(
     .join(' · ')
 }
 
+/**
+ * Sumy eksportu: wyjazdu (karty w planie, z „na osobę”) i dnia — wspólne dla .md, druku i linku
+ * dla rodziny.
+ */
+export function exportTotals(m: ExportModel, rate: RateLookup, today: string) {
+  const main = m.trip.currencies[0] ?? 'PLN'
+  const { travelers } = m.trip
+  return {
+    total: totalsLine(m.cards.filter(inPlan), rate, today, main, { travelers, perPerson: true }),
+    day: (s: ExportSection) =>
+      totalsLine(
+        s.cards.map((c) => c.card),
+        rate,
+        today,
+        main,
+        { travelers },
+      ),
+  }
+}
+
 // ---------- Markdown ----------
 
 export function exportMarkdown(m: ExportModel, rate: RateLookup, today: string): string {
-  const main = m.trip.currencies[0] ?? 'PLN'
-  const travelers = m.trip.travelers ?? 1
-  const total = totalsLine(m.cards.filter(inPlan), rate, today, main, {
-    travelers,
-    perPerson: true,
-  })
+  const { total, day } = exportTotals(m, rate, today)
   const out = [
     `# ${m.trip.title}`,
     `*${formatDateSpan(m.trip.startDate, m.trip.endDate)}${total ? ` · wydatki: ${total}` : ''}*`,
   ]
   for (const s of m.sections) {
-    const dayTotal = totalsLine(
-      s.cards.map((c) => c.card),
-      rate,
-      today,
-      main,
-      { travelers },
-    )
+    const dayTotal = day(s)
     out.push(`## ${s.heading}${dayTotal ? ` · ${dayTotal}` : ''}`)
     if (!s.cards.length) out.push('*(nic nie zaplanowano)*')
     for (const { card, blocks, files } of s.cards) {
@@ -211,21 +220,10 @@ export function exportHtml(
   opts: { printButton?: boolean } = {},
 ): string {
   const e = htmlEscape
-  const main = m.trip.currencies[0] ?? 'PLN'
-  const travelers = m.trip.travelers ?? 1
-  const total = totalsLine(m.cards.filter(inPlan), rate, today, main, {
-    travelers,
-    perPerson: true,
-  })
+  const { total, day } = exportTotals(m, rate, today)
   const sections = m.sections
     .map((s) => {
-      const dayTotal = totalsLine(
-        s.cards.map((c) => c.card),
-        rate,
-        today,
-        main,
-        { travelers },
-      )
+      const dayTotal = day(s)
       const cards = s.cards.length
         ? s.cards
             .map(

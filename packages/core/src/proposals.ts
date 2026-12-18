@@ -17,8 +17,9 @@ import {
   type CardType,
   type EditableCardFields,
 } from './cards'
-import { type ChangeBefore, changeBefore } from './change-stale'
-import { addDays, daysBetween, isIsoDate, isIsoTime } from './dates'
+import { type ChangeBefore, changeBefore } from './change-fields'
+import { changePatch } from './change-patch'
+import { addDays, isIsoDate, isIsoTime } from './dates'
 import { type OpeningHours, parseOpening, parseSpans } from './opening'
 import {
   appendCardText,
@@ -61,7 +62,10 @@ export type CardProposal = {
   notes?: string
   /** Oficjalna strona kupna biletów lub rezerwacji. */
   ticketsUrl?: string
-  /** Trzeba kupić bilet albo zarezerwować — karta dostaje status „do rezerwacji”. */
+  /**
+   * Czy trzeba kupić bilet albo zarezerwować (`needs_booking`); brak = model nie wie. Link do kasy
+   * albo termin bez `false` też znaczą „trzeba” — karta dostaje status „do rezerwacji”.
+   */
   booking?: boolean
   /** Do kiedy kupić bilet albo zarezerwować (YYYY-MM-DD). */
   bookingBy?: string
@@ -98,6 +102,10 @@ export function amountSyntax(a: Amount): string {
 }
 
 const MAX_PROPOSALS = 8
+const MAX_CHANGES = 8
+const MAX_CHECKS = 8
+/** Podmian linii w jednej zmianie. */
+const MAX_LINES = 8
 
 /**
  * Pole odrzucone przy normalizacji: wraca do modelu w wyniku narzędzia (osoba tego nie widzi), żeby
@@ -106,7 +114,8 @@ const MAX_PROPOSALS = 8
  */
 export type Rejection = { index: number; field: string; reason: string }
 
-type Trip = { startDate?: string | null; endDate?: string | null }
+/** Daty wyjazdu (bez dat = każdy dzień pasuje). */
+type TripDates = { startDate?: string | null; endDate?: string | null }
 type Fail = (field: string, reason: string) => void
 
 const REASON = {
@@ -117,11 +126,12 @@ const REASON = {
   amount: 'kwota większa od zera',
   currency: 'waluta jako trzyliterowy kod ISO, np. EUR',
   url: 'link tylko http(s)',
+  endType: 'koniec tylko dla noclegu i przejazdu',
   amountInText: 'kwota tylko w polu amount — składnię /+ usunięto z tekstu',
-  tooMany: 'najwyżej 8 naraz — ta pominięta',
+  tooMany: (max: number) => `najwyżej ${max} naraz — ta pominięta`,
 }
 
-const outsideTrip = (trip: Trip) =>
+const outsideTrip = (trip: TripDates) =>
   `data poza wyjazdem (${trip.startDate} – ${trip.endDate ?? trip.startDate})`
 
 /** Model przysyła null (albo pusty tekst) za „bez zmiany” — to nie jest błąd. */
@@ -172,7 +182,7 @@ function urlOf(value: unknown, field: string, fail: Fail): string | undefined {
 function listOf(raw: unknown, max: number, rejected: Rejection[]): unknown[] {
   if (!Array.isArray(raw)) return []
   for (let index = max; index < raw.length; index++)
-    rejected.push({ index, field: '', reason: REASON.tooMany })
+    rejected.push({ index, field: '', reason: REASON.tooMany(max) })
   return raw.slice(0, max)
 }
 
@@ -183,7 +193,7 @@ function listOf(raw: unknown, max: number, rejected: Rejection[]): unknown[] {
  */
 export function normalizeProposals(
   input: unknown,
-  trip: Trip = {},
+  trip: TripDates = {},
 ): { cards: CardProposal[]; rejected: Rejection[] } {
   const rejected: Rejection[] = []
   const list = listOf((input as { cards?: unknown } | null)?.cards, MAX_PROPOSALS, rejected)
@@ -228,8 +238,7 @@ export function normalizeProposals(
     let endDate: string | undefined
     if (given(c.end_date)) {
       if (!isIsoDate(c.end_date)) fail('end_date', REASON.date)
-      else if (type !== 'stay' && !transport)
-        fail('end_date', 'koniec tylko dla noclegu i przejazdu')
+      else if (type !== 'stay' && !transport) fail('end_date', REASON.endType)
       else if (!date) fail('end_date', 'koniec bez dnia początku')
       else if (c.end_date < date) fail('end_date', 'koniec przed początkiem')
       else if (!inTrip(c.end_date, trip)) fail('end_date', outsideTrip(trip))
@@ -262,7 +271,7 @@ export function normalizeProposals(
         ...(description && { description }),
         ...(notes && { notes }),
         ...(ticketsUrl && { ticketsUrl }),
-        ...(c.needs_booking === true && { booking: true }),
+        ...(typeof c.needs_booking === 'boolean' && { booking: c.needs_booking }),
         ...(bookingBy && { bookingBy }),
         ...(variantOf && { variantOf }),
       },
@@ -285,7 +294,7 @@ export function rejectionsNote(noun: string, rejected: Rejection[]): string {
   ].join('\n')
 }
 
-function inTrip(date: string, trip: { startDate?: string | null; endDate?: string | null }) {
+function inTrip(date: string, trip: TripDates) {
   if (!trip.startDate) return true
   return date >= trip.startDate && date <= (trip.endDate ?? trip.startDate)
 }
@@ -305,14 +314,7 @@ export function proposalCardInit(
   // Starsze propozycje (sprzed `end_date`): przyjazd „przed” odjazdem to nocny przejazd.
   const endDate =
     card.endDate ?? (date && time && endTime && endTime < time ? addDays(date, 1) : undefined)
-  const booking: Booking | undefined = card.booking
-    ? {
-        required: true,
-        ...(card.ticketsUrl && { url: card.ticketsUrl }),
-        ...(card.bookingBy && { by: card.bookingBy }),
-        checkedAt: now.toISOString(),
-      }
-    : undefined
+  const booking = proposalBooking(card, now)
   return {
     type,
     ...(planned && date && { date }),
@@ -323,7 +325,31 @@ export function proposalCardInit(
     ...(destination && { destination }),
     // Starsze propozycje (sprzed pola adresu) mają adres tylko w polu propozycji.
     ...(location && { location: { ...location, ...(address && { address }) } }),
-    ...(booking && { booking, status: 'missing' as const }),
+    ...(booking && { booking }),
+    ...(booking?.required && { status: 'missing' as const }),
+  }
+}
+
+/** Link do kasy siedzi w rezerwacji karty (przycisk „bilety”), a nie w jej treści. */
+const ticketsInBooking = (card: CardProposal) => card.booking !== false
+
+/** Nowa karta będzie „do rezerwacji”. */
+export const proposalNeedsBooking = (card: CardProposal) =>
+  card.booking ?? Boolean(card.ticketsUrl || card.bookingBy)
+
+/**
+ * Rezerwacja nowej karty: bilet niepotrzebny to też odpowiedź; potrzebny — także wtedy, gdy model
+ * dał tylko link do kasy albo termin (wtedy przycisk kasy i przypomnienie przed terminem).
+ */
+function proposalBooking(card: CardProposal, now: Date): Booking | undefined {
+  const checkedAt = now.toISOString()
+  if (card.booking === false) return { required: false, checkedAt }
+  if (!proposalNeedsBooking(card)) return undefined
+  return {
+    required: true,
+    ...(card.ticketsUrl && { url: card.ticketsUrl }),
+    ...(card.bookingBy && { by: card.bookingBy }),
+    checkedAt,
   }
 }
 
@@ -341,7 +367,8 @@ export function matchingCard(p: CardProposal, cards: CardSnapshot[]): CardSnapsh
 }
 
 /**
- * Treść karty: tytuł, opis miejsca, osobno praktyczne uwagi, link do biletów i kwota w składni /+.
+ * Treść karty: tytuł, opis miejsca, osobno praktyczne uwagi i kwota w składni /+. Link do biletów
+ * tylko wtedy, gdy nie trafia do rezerwacji (bilet niepotrzebny).
  */
 export function proposalText(p: CardProposal): string {
   const amount = p.amount && amountSyntax(p.amount)
@@ -349,7 +376,7 @@ export function proposalText(p: CardProposal): string {
     p.title,
     p.description,
     p.notes && `uwagi: ${p.notes}`,
-    p.ticketsUrl && `bilety: ${p.ticketsUrl}`,
+    p.ticketsUrl && !ticketsInBooking(p) && `bilety: ${p.ticketsUrl}`,
     amount,
   ]
     .filter(Boolean)
@@ -461,7 +488,6 @@ export type CardChange = {
   before?: ChangeBefore
 }
 
-const MAX_CHANGES = 8
 const STATUS_INPUT: Record<string, CardStatus | null> = {
   missing: 'missing',
   booked: 'booked',
@@ -475,7 +501,7 @@ const STATUS_INPUT: Record<string, CardStatus | null> = {
 export function normalizeChanges(
   input: unknown,
   cards: CardSnapshot[],
-  trip: Trip = {},
+  trip: TripDates = {},
   /** `lines` — pełna treść karty (`cardLines`), do dopasowania linii przy `replace_line`. */
   { now = new Date(), lines = () => [] }: { now?: Date; lines?: (id: string) => string[] } = {},
 ): { changes: CardChange[]; rejected: Rejection[] } {
@@ -536,8 +562,10 @@ export function normalizeChanges(
     let endDate: string | undefined
     if (given(c.end_date)) {
       if (!isIsoDate(c.end_date)) fail('end_date', REASON.date)
+      else if ((type ?? card.type) !== 'stay' && !transport) fail('end_date', REASON.endType)
       else if (!start) fail('end_date', 'koniec bez dnia — karta jest pomysłem')
       else if (c.end_date < start) fail('end_date', `koniec przed początkiem karty (${start})`)
+      else if (!inTrip(c.end_date, trip)) fail('end_date', outsideTrip(trip))
       else endDate = c.end_date
     }
     let endTime: string | undefined
@@ -563,10 +591,7 @@ export function normalizeChanges(
       ...(clearTime && card.time && { time: null }),
       ...(duration && { durationMin: duration }),
       ...(clearDuration && card.durationMin && { durationMin: null }),
-      ...(status !== undefined && { status }),
-      ...(status === undefined &&
-        booking?.required &&
-        card.status !== 'booked' && { status: 'missing' as const }),
+      ...(status !== undefined ? { status } : bookingStatus(booking, card)),
       ...(booking && { booking }),
       ...(place && { place }),
       ...(address && { address }),
@@ -642,10 +667,14 @@ function replaceLinesOf(
 ): { old: string; new: string }[] {
   if (!Array.isArray(value)) return []
   const field = 'replace_line'
-  return value.slice(0, MAX_CHANGES).flatMap((item) => {
+  return value.flatMap((item, at) => {
     const o = (item ?? {}) as Record<string, unknown>
     const old = typeof o.old === 'string' ? o.old.trim() : ''
     const next = typeof o.new === 'string' ? o.new.trim().slice(0, 1000) : ''
+    if (at >= MAX_LINES) {
+      fail(field, `najwyżej ${MAX_LINES} podmian linii naraz — „${old}” pominięta`)
+      return []
+    }
     if (!old) {
       fail(field, 'brak starej linii')
       return []
@@ -676,12 +705,11 @@ function bookingOf(
   now: Date,
   fail: Fail,
 ): Booking | undefined {
-  const any = ['needs_booking', 'tickets_url', 'booking_by', 'booking_note'].some((k) =>
+  const asked = ['needs_booking', 'tickets_url', 'booking_by', 'booking_note'].some((k) =>
     given(c[k]),
   )
-  if (!any) return undefined
-  const url = urlOf(c.tickets_url, 'tickets_url', fail)
-  if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+  if (!asked) return undefined
+  const url = checkBookingInput(c, fail)
   const required = typeof c.needs_booking === 'boolean' ? c.needs_booking : card.booking?.required
   if (required === undefined) {
     fail('needs_booking', 'rezerwacja wymaga needs_booking (true / false)')
@@ -697,6 +725,26 @@ function bookingOf(
   }
 }
 
+/** Link do kasy i termin z wejścia rezerwacji: zły format = powód odrzucenia. Zwraca dobry link. */
+function checkBookingInput(c: Record<string, unknown>, fail: Fail): string | undefined {
+  const url = urlOf(c.tickets_url, 'tickets_url', fail)
+  if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+  return url
+}
+
+/**
+ * Status z rezerwacji: bilet potrzebny, a karta nie jest zarezerwowana → od razu „do rezerwacji”
+ * (osoba widzi to w tej samej zmianie); niepotrzebny → karta przestaje się o niego dopraszać.
+ */
+function bookingStatus(
+  booking: Booking | undefined,
+  card: CardSnapshot,
+): { status?: CardStatus | null } {
+  if (booking?.required && card.status !== 'booked') return { status: 'missing' }
+  if (booking?.required === false && card.status === 'missing') return { status: null }
+  return {}
+}
+
 /** Linia treści z kwotą `old` podmienioną na `next` albo undefined, gdy nie ma jej dokładnie raz. */
 export function lineWithAmount(lines: string[], old: Amount, next: Amount) {
   const hits = lines.flatMap((line) =>
@@ -709,8 +757,6 @@ export function lineWithAmount(lines: string[], old: Amount, next: Amount) {
   )
   return hits.length === 1 ? hits[0] : undefined
 }
-
-const MAX_CHECKS = 8
 
 /** Wpis godzin, którego nie da się odczytać (pusty i „zamknięte” to poprawne odpowiedzi). */
 function unreadableHours(text: unknown): boolean {
@@ -748,8 +794,7 @@ export function normalizePlaceChecks(
       exceptions.some((e) => unreadableHours((e as { hours?: unknown } | null)?.hours))
     )
       fail('week', 'godziny nieczytelne — przedziały HH:MM-HH:MM albo „24h”')
-    if (given(c.tickets_url) && !safeUrl(c.tickets_url)) fail('tickets_url', REASON.url)
-    if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+    checkBookingInput(c, fail)
     const opening = parseOpening(c, now)
     const booking = parseBooking(c, now)
     if (!opening && !booking) {
@@ -759,16 +804,14 @@ export function normalizePlaceChecks(
     const reason = [opening && 'godziny otwarcia', booking && 'rezerwacja']
       .filter(Boolean)
       .join(' i ')
-    return [
-      {
-        cardId,
-        ...(opening && { opening }),
-        ...(booking && { booking }),
-        ...(booking?.required && card.status !== 'booked' && { status: 'missing' as const }),
-        reason: `${reason} ze strony obiektu`,
-        before: changeBefore({ cardId, opening, booking }, card),
-      },
-    ]
+    const change: CardChange = {
+      cardId,
+      ...(opening && { opening }),
+      ...(booking && { booking }),
+      ...bookingStatus(booking, card),
+      reason: `${reason} ze strony obiektu`,
+    }
+    return [{ ...change, before: changeBefore(change, card) }]
   })
   return { changes, rejected }
 }
@@ -776,84 +819,12 @@ export function normalizePlaceChecks(
 /**
  * Stosuje zatwierdzoną zmianę do dokumentu (w przeglądarce, po „zastosuj”). `false` = nic nie
  * zapisano (nie ma karty albo treść jest innego typu) — wtedy czat musi powiedzieć prawdę zamiast
- * „zastosowano”. Miejsce karty podmieniamy zachowawczo: link do Map i współrzędne zostają, gdy
- * zmiana ich nie przyniosła.
+ * „zastosowano”. Pola karty ze skutkami zmiany liczy `changePatch`.
  */
-export function applyCardChange(
-  doc: Y.Doc,
-  change: CardChange,
-  cards: CardSnapshot[] = [],
-): boolean {
-  const patch: Partial<EditableCardFields> = {}
+export function applyCardChange(doc: Y.Doc, change: CardChange): boolean {
   const map = cardsOf(doc).get(change.cardId) as Y.Map<unknown> | undefined
-  if (change.date) {
-    patch.date = change.date
-    // Nocleg i przejazd przez noc przenosimy w całości: koniec przesuwa się o tyle samo dni,
-    // inaczej nocleg 26–28 przeniesiony na 29 kończyłby się przed początkiem.
-    const from = map?.get('date')
-    const end = map?.get('endDate')
-    if (isIsoDate(from) && isIsoDate(end) && !change.toIdeas)
-      patch.endDate = addDays(end, daysBetween(from, change.date))
-  }
-  if (change.time !== undefined) patch.time = change.time ?? undefined
-  const current = map && readCard(change.cardId, map)
-  const day = change.date ?? current?.date
-  if (current?.type === 'transport' && day) {
-    if (change.endTime) {
-      // Przyjazd przed odjazdem to następny dzień (nocny pociąg); inaczej ten sam.
-      const departure = change.time || current.time || '00:00'
-      patch.endTime = change.endTime
-      patch.endDate = change.endTime < departure ? addDays(day, 1) : undefined
-    } else if (change.time && current.time && current.endTime) {
-      // Nowy odjazd bez nowego przyjazdu: przejazd trwa tyle samo, więc przyjazd przesuwa się o
-      // tyle samo (także przez północ).
-      const offset =
-        current.date && current.endDate ? daysBetween(current.date, current.endDate) : 0
-      const arrival =
-        offset * 1440 + clockMin(current.endTime) + clockMin(change.time) - clockMin(current.time)
-      const days = Math.floor(arrival / 1440)
-      patch.endTime = clockOf(arrival - days * 1440)
-      patch.endDate = days > 0 ? addDays(day, days) : undefined
-    }
-  }
-  if (change.type) {
-    patch.type = change.type
-    // Z transportu na inny typ: przyjazd i cel nie mają już sensu, a koniec wynikał z przyjazdu.
-    if (current?.type === 'transport' && change.type !== 'transport') {
-      patch.endTime = undefined
-      patch.destination = undefined
-      if (current.endTime) patch.endDate = undefined
-    }
-  }
-  if (change.pinned !== undefined) patch.pinned = change.pinned
-  if (change.endDate) patch.endDate = change.endDate
-  const destination =
-    change.destination ?? (change.destinationName ? { name: change.destinationName } : undefined)
-  if (destination) patch.destination = destination
-  if (change.durationMin !== undefined) patch.durationMin = change.durationMin ?? undefined
-  if (change.status !== undefined) patch.status = change.status ?? undefined
-  if (change.location) {
-    const before = cards.find((c) => c.id === change.cardId)?.location
-    // Ta sama nazwa (AI dopisało tylko adres): link do Map i współrzędne karty zostają. Inne
-    // miejsce: bierzemy je w całości, bo stare współrzędne wskazywałyby nie to, co nazwa.
-    const same = before && plain(before.name) === plain(change.location.name)
-    patch.location = same
-      ? {
-          ...(before.mapsUrl && { mapsUrl: before.mapsUrl }),
-          ...(before.lat !== undefined && { lat: before.lat, lng: before.lng }),
-          ...change.location,
-        }
-      : change.location
-  }
-  if (change.toIdeas) {
-    patch.date = undefined
-    patch.time = undefined
-    patch.endDate = undefined
-    patch.endTime = undefined
-  }
-  if (change.skip !== undefined) patch.skipped = change.skip || undefined
-  if (change.opening) patch.opening = change.opening
-  if (change.booking) patch.booking = change.booking
+  if (!map) return false
+  const patch = changePatch(change, readCard(change.cardId, map))
   const appended = [change.appendText, change.amount && amountSyntax(change.amount)]
     .filter(Boolean)
     .join('\n')
@@ -866,13 +837,9 @@ export function applyCardChange(
       ok = Boolean(hit && replaceCardLine(doc, change.cardId, hit.line, hit.next)) && ok
     }
     if (change.title) {
-      // Tytuł = pierwsza niepusta linia; jej kwota zostaje (zmienia się tylko polem kwoty).
       const first = cardLines(doc, change.cardId)[0]
       if (first === undefined) ok = appendCardText(doc, change.cardId, change.title) && ok
-      else {
-        const kept = amountSpans(first).map((s) => first.slice(s.start, s.end))
-        ok = replaceCardLine(doc, change.cardId, first, [change.title, ...kept].join(' ')) && ok
-      }
+      else ok = replaceCardLine(doc, change.cardId, first, titleLine(first, change.title)) && ok
     }
     for (const { old, new: next } of change.replaceLines ?? [])
       ok = replaceCardLine(doc, change.cardId, old, next) && ok
@@ -881,46 +848,10 @@ export function applyCardChange(
   return ok
 }
 
-const clockMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
-const clockOf = (min: number) =>
-  `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
-
-/**
- * Czy karta ma już wszystko ze zmiany (zastosowana albo zmieniona ręcznie). `lines` to pełna treść
- * karty (`cardLines`) — dopisek bywa na końcu długiej treści, poza uciętym `preview`. Zmiana bez
- * żadnego sprawdzalnego pola nie jest „już w karcie”.
- */
-export function changeApplied(change: CardChange, card: CardSnapshot, lines: string[]): boolean {
-  const text = lines.join('\n')
-  return (
-    (!change.date || card.date === change.date) &&
-    (change.time === undefined || (card.time ?? null) === change.time) &&
-    (change.durationMin === undefined || (card.durationMin ?? null) === change.durationMin) &&
-    (!change.type || card.type === change.type) &&
-    (change.pinned === undefined || card.pinned === change.pinned) &&
-    (change.status === undefined || (card.status ?? null) === change.status) &&
-    (!change.location || card.location?.name === change.location.name) &&
-    (!change.appendText ||
-      change.appendText
-        .split('\n')
-        .filter((l) => l.trim())
-        .every((l) => text.includes(l.trim()))) &&
-    (!change.amount || Boolean(card.amounts?.length)) &&
-    (!change.replaceAmount ||
-      card.amounts.some((a) => sameAmount(a, (change.replaceAmount as { new: Amount }).new))) &&
-    (!change.opening || card.opening?.checkedAt === change.opening.checkedAt) &&
-    (!change.booking || card.booking?.checkedAt === change.booking.checkedAt) &&
-    (!change.title || withoutAmounts(card.title) === change.title) &&
-    (change.replaceLines ?? []).every((r) =>
-      r.new ? lines.some((l) => l.trim() === r.new) : !lines.some((l) => l.trim() === r.old),
-    ) &&
-    (!change.endDate || card.endDate === change.endDate) &&
-    (!change.endTime || card.endTime === change.endTime) &&
-    (!(change.destination ?? change.destinationName) ||
-      card.destination?.name === (change.destination?.name ?? change.destinationName)) &&
-    (!change.toIdeas || !card.date) &&
-    (change.skip === undefined || Boolean(card.skipped) === change.skip)
-  )
+/** Tytuł = pierwsza niepusta linia; jej kwoty zostają doklejone na końcu (zmienia je tylko pole kwoty). */
+export function titleLine(first: string, title: string): string {
+  const kept = amountSpans(first).map((s) => first.slice(s.start, s.end))
+  return [title, ...kept].join(' ')
 }
 
 // ---------- duplikaty kart ----------

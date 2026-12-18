@@ -164,10 +164,13 @@ export function sumByCurrency(amounts: Amount[]): Amount[] {
   }))
 }
 
-/** Kwota za wszystkich: na osobę × podróżni, za całość bez zmian. */
-export function forAll(a: Amount, travelers: number): Amount {
+/** Ilu podróżnych liczymy: co najmniej jedna osoba, pełna liczba. */
+const headcount = (travelers: number) => Math.max(1, Math.floor(travelers))
+
+/** Kwota za wszystkich podróżnych: na osobę × podróżni, za całość bez zmian. */
+export function forTravelers(a: Amount, travelers: number): Amount {
   if (!a.perPerson) return a
-  const n = Math.max(1, Math.floor(travelers))
+  const n = headcount(travelers)
   return {
     value: round2(a.value * n),
     currency: a.currency,
@@ -200,8 +203,8 @@ export function totals(
   cards: Pick<CardSnapshot, 'amounts' | 'date' | 'deletedAt' | 'skipped'>[],
   rate: RateLookup,
   today: string,
-  mainCurrency = 'PLN',
-  travelers = 1,
+  mainCurrency: string,
+  travelers: number,
 ): Totals {
   let pln = 0
   let plnHigh = 0
@@ -209,7 +212,7 @@ export function totals(
   for (const card of cards) {
     if (card.deletedAt || card.skipped) continue
     const date = card.date && card.date <= today ? card.date : today
-    for (const a of (card.amounts ?? []).map((x) => forAll(x, travelers))) {
+    for (const a of (card.amounts ?? []).map((x) => forTravelers(x, travelers))) {
       const r = a.currency === 'PLN' ? 1 : rate(a.currency, date)
       if (r === undefined) unconverted.push(a)
       else {
@@ -238,7 +241,7 @@ export function totals(
 
 /** Suma wyjazdu w PLN na jedną osobę (suma ÷ podróżni), z widełkami, gdy suma je ma. */
 export function perPersonOf(t: Pick<Totals, 'pln' | 'plnMax'>, travelers: number): Amount {
-  const n = Math.max(1, Math.floor(travelers))
+  const n = headcount(travelers)
   return {
     value: round2(t.pln / n),
     currency: 'PLN',
@@ -287,7 +290,7 @@ export function spendingByDay(
   rate: RateLookup,
   today: string,
   days: string[],
-  travelers = 1,
+  travelers: number,
 ): number[] {
   return days.map((day) => {
     const t = totals(

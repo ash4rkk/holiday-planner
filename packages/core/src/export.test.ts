@@ -36,7 +36,13 @@ function doc() {
   trashCard(d, createCard(d, { type: 'sight', date: '2027-07-14' }, new Date(), 'Usunięta'))
   return d
 }
-const trip = { title: 'Rzym', startDate: '2027-07-14', endDate: '2027-07-16', currencies: ['EUR'] }
+const trip = {
+  title: 'Rzym',
+  startDate: '2027-07-14',
+  endDate: '2027-07-16',
+  currencies: ['EUR'],
+  travelers: 1,
+}
 const rate = (c: string) => (c === 'EUR' ? 4.3 : undefined)
 
 describe('eksport', () => {

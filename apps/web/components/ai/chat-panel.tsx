@@ -4,27 +4,26 @@ import {
   type AiSource,
   addVariant,
   applyCardChange,
-  CARD_STATUS_LABELS,
   CARD_TYPE_LABELS,
   type CardChange,
   type CardProposal,
   type CardSnapshot,
   cardLines,
   changeApplied,
+  changeRows,
   changeStale,
   createCard,
   formatAmount,
   formatShortDate,
   matchingCard,
-  openingSummary,
   type ProposalDecision,
   proposalCardInit,
+  proposalNeedsBooking,
   proposalText,
   readCards,
   type StaleField,
   todayLocal,
   undoable,
-  withoutAmounts,
 } from '@planer/core'
 import { Check, History, Plus, Send, Sparkles, Square, Trash2, X } from 'lucide-react'
 import { useSearchParams } from 'next/navigation'
@@ -33,7 +32,7 @@ import { createPortal } from 'react-dom'
 import { useKeyboardInset } from '@/components/card/format-toolbar'
 import { TYPE_STYLE } from '@/components/card/type-style'
 import { askConfirm } from '@/components/confirm-dialog'
-import { cx } from '@/components/ui'
+import { Clamp, cx } from '@/components/ui'
 import { chatSuggestions } from '@/lib/chat-suggestions'
 import { useExit } from '@/lib/exit'
 import { type ChatQuestion, randomId, shareStore } from '@/lib/share-store'
@@ -42,7 +41,7 @@ import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
 import { useWide } from '@/lib/use-wide'
 import { useCards, useTrip } from '@/lib/yjs/trip-doc'
-import { ChangePreviewSheet, Clamp } from './change-preview'
+import { ChangePreviewSheet } from './change-preview'
 import { LocalClaudeToggle, sourceLabel, useLocalClaude } from './local-claude'
 import { AiMarkdown } from './markdown'
 
@@ -279,7 +278,7 @@ function Proposals({
             </p>
             {meta.length > 0 && <p className="truncate text-xs text-subtle">{meta.join(' · ')}</p>}
             {replaces && (
-              <p className="truncate text-xs text-blue">
+              <p className="truncate text-xs text-muted">
                 zamiast: {replaces.title || 'bez tytułu'}
               </p>
             )}
@@ -292,7 +291,7 @@ function Proposals({
               </p>
             )}
             {/* Tylko to, co ma skutki: bilety, rezerwacja i brak pinezki na mapie. */}
-            {(card.ticketsUrl || card.booking || !onMap) && (
+            {(card.ticketsUrl || proposalNeedsBooking(card) || !onMap) && (
               <p className="mt-1 flex flex-wrap items-center gap-1">
                 {card.ticketsUrl && (
                   <a
@@ -304,7 +303,7 @@ function Proposals({
                     bilety ›
                   </a>
                 )}
-                {card.booking && (
+                {proposalNeedsBooking(card) && (
                   <span className="rounded-full border border-amber/40 px-2 py-0.5 text-2xs text-amber">
                     {card.bookingBy
                       ? `bilety do ${formatShortDate(card.bookingBy)}`
@@ -387,87 +386,6 @@ function Proposals({
   )
 }
 
-/** Wiersze „było → będzie” zmiany. */
-function changeRows(change: CardChange, card: CardSnapshot): [string, string, string][] {
-  const status = (s: CardSnapshot['status'] | null | undefined) =>
-    s ? CARD_STATUS_LABELS[s] : 'bez statusu'
-  const rows: [string, string, string][] = []
-  if (change.date)
-    rows.push([
-      'dzień',
-      card.date ? formatShortDate(card.date) : 'bez dnia',
-      formatShortDate(change.date),
-    ])
-  if (change.time !== undefined)
-    rows.push(['godzina', card.time ?? '—', change.time ?? 'bez godziny'])
-  if (change.durationMin !== undefined)
-    rows.push([
-      'czas',
-      card.durationMin ? `${card.durationMin} min` : '—',
-      change.durationMin ? `${change.durationMin} min` : 'bez czasu',
-    ])
-  if (change.endDate)
-    rows.push([
-      'koniec',
-      card.endDate ? formatShortDate(card.endDate) : '—',
-      formatShortDate(change.endDate),
-    ])
-  if (change.endTime) rows.push(['przyjazd', card.endTime ?? '—', change.endTime])
-  const destination = change.destination?.name ?? change.destinationName
-  if (destination) rows.push(['cel', card.destination?.name ?? '—', destination])
-  if (change.type) {
-    rows.push(['typ', CARD_TYPE_LABELS[card.type], CARD_TYPE_LABELS[change.type]])
-    // Z transportu na inny typ: przyjazd i cel znikają — osoba ma to widzieć przed „zastosuj”.
-    if (card.type === 'transport' && change.type !== 'transport') {
-      if (card.endTime) rows.push(['przyjazd', card.endTime, 'bez przyjazdu'])
-      if (card.destination?.name) rows.push(['cel', card.destination.name, 'bez celu'])
-    }
-  }
-  if (change.pinned !== undefined)
-    rows.push(['przypięta', card.pinned ? 'tak' : 'nie', change.pinned ? 'tak' : 'nie'])
-  if (change.title) rows.push(['tytuł', withoutAmounts(card.title), change.title])
-  for (const line of change.replaceLines ?? [])
-    rows.push(['linia', line.old, line.new || 'usunięta'])
-  if (change.replaceAmount)
-    rows.push([
-      'kwota',
-      formatAmount(change.replaceAmount.old),
-      formatAmount(change.replaceAmount.new),
-    ])
-  if (change.status !== undefined) rows.push(['status', status(card.status), status(change.status)])
-  if (change.location)
-    rows.push([
-      'miejsce',
-      card.location?.name ?? '—',
-      [change.location.name, change.location.address].filter(Boolean).join(' · '),
-    ])
-  if (change.amount) rows.push(['kwota', '—', formatAmount(change.amount)])
-  if (change.opening)
-    rows.push([
-      'godziny',
-      card.opening ? openingSummary(card.opening) : '—',
-      openingSummary(change.opening),
-    ])
-  if (change.toIdeas)
-    rows.push(['dzień', card.date ? formatShortDate(card.date) : 'bez dnia', 'do pomysłów'])
-  if (change.booking)
-    rows.push([
-      'bilety',
-      card.booking ? (card.booking.required ? 'potrzebne' : 'niepotrzebne') : '—',
-      [
-        change.booking.required ? 'potrzebne' : 'niepotrzebne',
-        change.booking.by && `do ${formatShortDate(change.booking.by)}`,
-        change.booking.url && new URL(change.booking.url).hostname,
-      ]
-        .filter(Boolean)
-        .join(' · '),
-    ])
-  if (change.skip) rows.push(['pominięta', '', 'tak'])
-  if (change.skip === false) rows.push(['pominięta', 'tak', 'nie — wraca do planu'])
-  if (change.appendText) rows.push(['dopisek', '', change.appendText])
-  return rows
-}
-
 /** Ostrzeżenie przy nieaktualnej zmianie: co było przy propozycji, co jest teraz, co chce AI. */
 function StaleNote({ fields }: { fields: StaleField[] }) {
   return (
@@ -517,7 +435,7 @@ function ChangeProposals({
       .filter((pair): pair is readonly [number, CardChange] => Boolean(pair[1]))
     if (!picked.length) return
     const { undo, dispose } = undoable(doc, () => {
-      for (const [, change] of picked) applyCardChange(doc, change, cards)
+      for (const [, change] of picked) applyCardChange(doc, change)
     })
     const after = readCards(doc)
     const done: number[] = []
@@ -543,47 +461,50 @@ function ChangeProposals({
       dispose,
     )
   }
+  // Karta, jej treść i wiersze raz na zmianę kart; ta sama tablica `lines` trafia do podglądu.
+  const views = useMemo(
+    () =>
+      changes.map((change) => {
+        const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
+        if (!card) return undefined
+        const lines = cardLines(doc, card.id)
+        return {
+          card,
+          lines,
+          rows: changeRows(change, card),
+          applied: changeApplied(change, card, lines),
+          stale: changeStale(change, card, lines),
+        }
+      }),
+    [changes, cards, doc],
+  )
+  /** Decyzja osoby albo „zastosowana”, gdy karta ma już wszystko ze zmiany. */
+  const stateOf = (i: number) =>
+    decisions[`c${i}`] ?? (views[i]?.applied ? ('applied' as const) : undefined)
+  // Nieaktualna (karta zmieniona po propozycji) tylko pojedynczo — osoba ma zobaczyć, co nadpisze.
   const open = changes
     .map((_, i) => i)
-    .filter((i) => {
-      const change = changes[i]
-      if (!change || decisions[`c${i}`]) return false
-      const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
-      if (!card) return false
-      const lines = cardLines(doc, change.cardId)
-      // Nieaktualna (karta zmieniona po propozycji) tylko pojedynczo — osoba ma zobaczyć, co nadpisze.
-      return !changeApplied(change, card, lines) && !changeStale(change, card, lines).length
-    })
-  const previewed = (() => {
-    const change = preview === null ? undefined : changes[preview]
-    const card = change && cards.find((c) => c.id === change.cardId && !c.deletedAt)
-    if (preview === null || !change || !card) return undefined
-    const state =
-      decisions[`c${preview}`] ??
-      (changeApplied(change, card, cardLines(doc, card.id)) ? ('applied' as const) : undefined)
-    const stale = state ? [] : changeStale(change, card, cardLines(doc, card.id))
-    return { i: preview, change, card, state, stale }
-  })()
+    .filter((i) => views[i] && !stateOf(i) && !views[i]?.stale.length)
+  const previewed = preview === null ? undefined : views[preview]
+  const previewState = preview === null ? undefined : stateOf(preview)
   return (
     <div className="mt-2 flex flex-col gap-1">
       {changes.map((change, i) => {
-        const card = cards.find((c) => c.id === change.cardId && !c.deletedAt)
-        if (!card) return null
-        const lines = cardLines(doc, card.id)
-        const state =
-          decisions[`c${i}`] ??
-          (changeApplied(change, card, lines) ? ('applied' as const) : undefined)
-        const stale = state ? [] : changeStale(change, card, lines)
+        const view = views[i]
+        if (!view) return null
+        const { card, rows } = view
+        const state = stateOf(i)
+        const stale = state ? [] : view.stale
         return (
           <section
             key={i}
             className={cx(
-              'pop-in rounded-small border border-dashed border-blue p-2',
+              'pop-in rounded-small border border-dashed border-accent p-2',
               state && 'border-solid border-line opacity-60',
             )}
           >
             <p className="flex items-center gap-2 text-sm">
-              <span className="text-2xs text-blue">zmiana</span>
+              <span className="text-2xs text-accent">zmiana</span>
               <button
                 type="button"
                 onClick={() => setPreview(i)}
@@ -592,18 +513,30 @@ function ChangeProposals({
                 {card.title || 'bez tytułu'}
               </button>
             </p>
-            {/* Dotknięcie zmiany otwiera podgląd karty; przyciski i „…więcej” działają po swojemu. */}
-            <div onClick={() => setPreview(i)} className="cursor-pointer">
+            {/* Dotknięcie zmiany otwiera podgląd karty; „…więcej” w środku działa po swojemu,
+                więc to nie <button> (przycisk w przycisku), tylko rola z obsługą klawiatury. */}
+            <div
+              role="button"
+              tabIndex={0}
+              aria-label="podgląd zmiany"
+              onClick={() => setPreview(i)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
+                e.preventDefault()
+                setPreview(i)
+              }}
+              className="cursor-pointer"
+            >
               {change.reason && <p className="text-xs text-subtle">{change.reason}</p>}
               <ul className="mt-1 flex flex-col gap-0.5 text-xs">
-                {changeRows(change, card).map(([label, before, after], row) => (
-                  // Etykiety się powtarzają (kilka linii, „dzień” i „do pomysłów”).
-                  <li key={row} className="flex gap-2">
-                    <span className="w-14 shrink-0 text-subtle">{label}</span>
+                {rows.map((row, n) => (
+                  // Etykiety i klucze się powtarzają (kilka linii) — kolejność wierszy jest stała.
+                  <li key={`${row.key}-${n}`} className="flex gap-2">
+                    <span className="w-14 shrink-0 text-subtle">{row.label}</span>
                     <Clamp className="flex-1">
-                      {before && <span className="text-subtle line-through">{before}</span>}
-                      {before && ' → '}
-                      <span className="text-text">{after}</span>
+                      {row.before && <span className="text-subtle line-through">{row.before}</span>}
+                      {row.before && ' → '}
+                      <span className="text-text">{row.after}</span>
                     </Clamp>
                   </li>
                 ))}
@@ -623,7 +556,7 @@ function ChangeProposals({
                 <button
                   type="button"
                   onClick={() => apply([i])}
-                  className="min-h-11 rounded-small bg-blue text-xs font-bold text-bg"
+                  className="min-h-11 rounded-small bg-accent text-xs font-bold text-on-accent"
                 >
                   zastosuj
                 </button>
@@ -643,21 +576,23 @@ function ChangeProposals({
         <button
           type="button"
           onClick={() => apply(open)}
-          className="min-h-11 text-xs font-bold text-blue"
+          className="min-h-11 text-xs font-bold text-accent"
         >
           zastosuj wszystkie · {open.length}
         </button>
       )}
-      {previewed && (
+      {preview !== null && previewed && changes[preview] && (
         <ChangePreviewSheet
           card={previewed.card}
-          change={previewed.change}
-          lines={cardLines(doc, previewed.card.id)}
-          rows={changeRows(previewed.change, previewed.card)}
-          state={previewed.state}
-          warning={previewed.stale.length > 0 && <StaleNote fields={previewed.stale} />}
-          onApply={() => apply([previewed.i])}
-          onSkip={() => decide(`c${previewed.i}`, 'skipped')}
+          change={changes[preview]}
+          lines={previewed.lines}
+          rows={previewed.rows}
+          state={previewState}
+          warning={
+            !previewState && previewed.stale.length > 0 && <StaleNote fields={previewed.stale} />
+          }
+          onApply={() => apply([preview])}
+          onSkip={() => decide(`c${preview}`, 'skipped')}
           onOpenCard={() => onOpenCard(previewed.card.id)}
           onClose={() => setPreview(null)}
         />
