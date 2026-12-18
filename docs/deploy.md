@@ -60,7 +60,8 @@ licznik jest w ustawieniach aplikacji.
 AI planera z subskrypcji Claude osoby zamiast z API (ADR `docs/adr/0002-lokalny-claude.md`).
 Pośrednik `apps/claude-bridge` chodzi na komputerze, nie na serwerze.
 
-**Włączenie:**
+**Włączenie:** całość (check:ai, sekret, wdrożenie, token i aplikacja Access, pośrednik) prowadzi
+kreator `ops/wizard-lokalny-claude.sh` [L]. Ręcznie:
 
 1. `openssl rand -hex 32` → `/srv/planer/.env`: `LOCAL_CLAUDE_SECRET`. Czyta go tylko `planer-web`;
    po `deploy.sh` w czacie i w `/settings/ai` pojawia się przełącznik „lokalny Claude”.
