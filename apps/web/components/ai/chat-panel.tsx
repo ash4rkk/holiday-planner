@@ -18,6 +18,7 @@ import {
   matchingCard,
   type ProposalDecision,
   proposalCardInit,
+  proposalNeedsBooking,
   proposalText,
   readCards,
   type StaleField,
@@ -290,7 +291,7 @@ function Proposals({
               </p>
             )}
             {/* Tylko to, co ma skutki: bilety, rezerwacja i brak pinezki na mapie. */}
-            {(card.ticketsUrl || card.booking || !onMap) && (
+            {(card.ticketsUrl || proposalNeedsBooking(card) || !onMap) && (
               <p className="mt-1 flex flex-wrap items-center gap-1">
                 {card.ticketsUrl && (
                   <a
@@ -302,7 +303,7 @@ function Proposals({
                     bilety ›
                   </a>
                 )}
-                {card.booking && (
+                {proposalNeedsBooking(card) && (
                   <span className="rounded-full border border-amber/40 px-2 py-0.5 text-2xs text-amber">
                     {card.bookingBy
                       ? `bilety do ${formatShortDate(card.bookingBy)}`

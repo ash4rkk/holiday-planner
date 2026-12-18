@@ -127,7 +127,7 @@ describe('kontrola propozycji', () => {
 })
 
 describe('propozycje: adres, opis, uwagi, bilety', () => {
-  it('osobne pola i treść karty z uwagami i linkiem', () => {
+  it('osobne pola i treść karty z uwagami; link w rezerwacji', () => {
     const [p] = normalizeProposals({
       cards: [
         {
@@ -148,8 +148,11 @@ describe('propozycje: adres, opis, uwagi, bilety', () => {
       'Torre de Belém',
       'Wieża obronna z XVI wieku nad Tagiem.',
       'uwagi: kolejka rano krótsza',
-      'bilety: https://www.museusemonumentos.pt/bilhetes',
     ])
+    // Link do kasy idzie do rezerwacji karty (przycisk „bilety”), nie do treści.
+    expect(proposalCardInit(p as CardProposal, 'idea').booking?.url).toBe(
+      'https://www.museusemonumentos.pt/bilhetes',
+    )
   })
 
   it('link tylko http(s)', () => {
@@ -629,6 +632,38 @@ describe('propozycje: koniec noclegu i termin rezerwacji', () => {
     expect(init.date).toBeUndefined()
     expect(init.endDate).toBeUndefined()
     expect(init.booking).toMatchObject({ required: true, by: '2027-04-30' })
+  })
+
+  it('link do biletów bez needs_booking: kasa w rezerwacji, nie w treści', () => {
+    const now = new Date('2027-04-01T10:00:00Z')
+    const [p] = run({
+      type: 'sight',
+      title: 'Opera',
+      tickets_url: 'https://opera.hu/jegyek',
+      needs_booking: null,
+      booking_by: '2027-05-01',
+    }).cards
+    const card = p as CardProposal
+    expect(proposalCardInit(card, 'idea', now)).toMatchObject({
+      booking: { required: true, url: 'https://opera.hu/jegyek', by: '2027-05-01' },
+      status: 'missing',
+    })
+    expect(proposalText(card)).toBe('Opera')
+  })
+
+  it('bilet niepotrzebny: rezerwacja „niepotrzebne”, link zostaje w treści', () => {
+    const [p] = run({
+      type: 'sight',
+      title: 'Park',
+      tickets_url: 'https://park.example',
+      needs_booking: false,
+    }).cards
+    const card = p as CardProposal
+    const init = proposalCardInit(card, 'plan')
+    expect(init.booking).toMatchObject({ required: false })
+    expect(init.booking?.url).toBeUndefined()
+    expect(init.status).toBeUndefined()
+    expect(proposalText(card)).toBe('Park\nbilety: https://park.example/')
   })
 
   it('starsza propozycja: przyjazd przed odjazdem = następny dzień', () => {

@@ -62,7 +62,10 @@ export type CardProposal = {
   notes?: string
   /** Oficjalna strona kupna biletów lub rezerwacji. */
   ticketsUrl?: string
-  /** Trzeba kupić bilet albo zarezerwować — karta dostaje status „do rezerwacji”. */
+  /**
+   * Czy trzeba kupić bilet albo zarezerwować (`needs_booking`); brak = model nie wie. Link do kasy
+   * albo termin bez `false` też znaczą „trzeba” — karta dostaje status „do rezerwacji”.
+   */
   booking?: boolean
   /** Do kiedy kupić bilet albo zarezerwować (YYYY-MM-DD). */
   bookingBy?: string
@@ -263,7 +266,7 @@ export function normalizeProposals(
         ...(description && { description }),
         ...(notes && { notes }),
         ...(ticketsUrl && { ticketsUrl }),
-        ...(c.needs_booking === true && { booking: true }),
+        ...(typeof c.needs_booking === 'boolean' && { booking: c.needs_booking }),
         ...(bookingBy && { bookingBy }),
         ...(variantOf && { variantOf }),
       },
@@ -306,14 +309,7 @@ export function proposalCardInit(
   // Starsze propozycje (sprzed `end_date`): przyjazd „przed” odjazdem to nocny przejazd.
   const endDate =
     card.endDate ?? (date && time && endTime && endTime < time ? addDays(date, 1) : undefined)
-  const booking: Booking | undefined = card.booking
-    ? {
-        required: true,
-        ...(card.ticketsUrl && { url: card.ticketsUrl }),
-        ...(card.bookingBy && { by: card.bookingBy }),
-        checkedAt: now.toISOString(),
-      }
-    : undefined
+  const booking = proposalBooking(card, now)
   return {
     type,
     ...(planned && date && { date }),
@@ -324,7 +320,31 @@ export function proposalCardInit(
     ...(destination && { destination }),
     // Starsze propozycje (sprzed pola adresu) mają adres tylko w polu propozycji.
     ...(location && { location: { ...location, ...(address && { address }) } }),
-    ...(booking && { booking, status: 'missing' as const }),
+    ...(booking && { booking }),
+    ...(booking?.required && { status: 'missing' as const }),
+  }
+}
+
+/** Link do kasy siedzi w rezerwacji karty (przycisk „bilety”), a nie w jej treści. */
+const ticketsInBooking = (card: CardProposal) => card.booking !== false
+
+/** Nowa karta będzie „do rezerwacji”. */
+export const proposalNeedsBooking = (card: CardProposal) =>
+  card.booking ?? Boolean(card.ticketsUrl || card.bookingBy)
+
+/**
+ * Rezerwacja nowej karty: bilet niepotrzebny to też odpowiedź; potrzebny — także wtedy, gdy model
+ * dał tylko link do kasy albo termin (wtedy przycisk kasy i przypomnienie przed terminem).
+ */
+function proposalBooking(card: CardProposal, now: Date): Booking | undefined {
+  const checkedAt = now.toISOString()
+  if (card.booking === false) return { required: false, checkedAt }
+  if (!proposalNeedsBooking(card)) return undefined
+  return {
+    required: true,
+    ...(card.ticketsUrl && { url: card.ticketsUrl }),
+    ...(card.bookingBy && { by: card.bookingBy }),
+    checkedAt,
   }
 }
 
@@ -342,7 +362,8 @@ export function matchingCard(p: CardProposal, cards: CardSnapshot[]): CardSnapsh
 }
 
 /**
- * Treść karty: tytuł, opis miejsca, osobno praktyczne uwagi, link do biletów i kwota w składni /+.
+ * Treść karty: tytuł, opis miejsca, osobno praktyczne uwagi i kwota w składni /+. Link do biletów
+ * tylko wtedy, gdy nie trafia do rezerwacji (bilet niepotrzebny).
  */
 export function proposalText(p: CardProposal): string {
   const amount = p.amount && amountSyntax(p.amount)
@@ -350,7 +371,7 @@ export function proposalText(p: CardProposal): string {
     p.title,
     p.description,
     p.notes && `uwagi: ${p.notes}`,
-    p.ticketsUrl && `bilety: ${p.ticketsUrl}`,
+    p.ticketsUrl && !ticketsInBooking(p) && `bilety: ${p.ticketsUrl}`,
     amount,
   ]
     .filter(Boolean)
