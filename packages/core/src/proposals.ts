@@ -143,7 +143,7 @@ function durationOf(value: unknown, fail: Fail): number | undefined {
   return undefined
 }
 
-/** Kwota z pól `amount`, `amount_max`, `currency` (brak waluty = PLN). */
+/** Kwota z pól `amount`, `amount_max`, `currency`, `per_person` (brak waluty = PLN). */
 function amountInput(c: Record<string, unknown>, fail: Fail): Amount | undefined {
   if (!given(c.amount)) return undefined
   const value = Number(c.amount)
@@ -157,7 +157,8 @@ function amountInput(c: Record<string, unknown>, fail: Fail): Amount | undefined
     fail('currency', REASON.currency)
     return undefined
   }
-  return amountOf(value, Number(c.amount_max), currency)
+  const amount = amountOf(value, Number(c.amount_max), currency)
+  return c.per_person === true ? { ...amount, perPerson: true } : amount
 }
 
 function urlOf(value: unknown, field: string, fail: Fail): string | undefined {
@@ -597,11 +598,11 @@ export function normalizeChanges(
 function amountObject(value: unknown, field: string, fail: Fail): Amount | undefined {
   const o = (value ?? {}) as Record<string, unknown>
   const amount = amountInput(
-    { amount: o.value ?? '', amount_max: o.max, currency: o.currency },
+    { amount: o.value ?? '', amount_max: o.max, currency: o.currency, per_person: o.per_person },
     (_f, reason) => fail(field, reason),
   )
   if (!amount && !given(o.value)) fail(field, REASON.amount)
-  return amount && (o.per_person === true ? { ...amount, perPerson: true } : amount)
+  return amount
 }
 
 /**
@@ -697,7 +698,7 @@ function bookingOf(
 }
 
 /** Linia treści z kwotą `old` podmienioną na `next` albo undefined, gdy nie ma jej dokładnie raz. */
-function lineWithAmount(lines: string[], old: Amount, next: Amount) {
+export function lineWithAmount(lines: string[], old: Amount, next: Amount) {
   const hits = lines.flatMap((line) =>
     amountSpans(line)
       .filter((s) => sameAmount(s.amount, old))
