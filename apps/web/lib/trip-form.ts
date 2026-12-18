@@ -14,7 +14,14 @@ export function isTimeZone(value: string): boolean {
 export type TripFormState = {
   errors?: Partial<
     Record<
-      'title' | 'startDate' | 'endDate' | 'currencies' | 'country' | 'timezone' | 'travelBufferMin',
+      | 'title'
+      | 'startDate'
+      | 'endDate'
+      | 'currencies'
+      | 'country'
+      | 'timezone'
+      | 'travelBufferMin'
+      | 'travelers',
       string
     >
   >
@@ -64,6 +71,8 @@ export const tripSchema = z
       .refine(isTimeZone, 'nieznana strefa czasowa, np. Europe/Rome'),
     travelMode: z.enum(['transit', 'walk', 'drive']).catch('transit'),
     travelBufferMin: z.coerce.number().int('pełne minuty').min(0, 'od 0').max(120, 'do 120 minut'),
+    // Podróżni: kwoty „na osobę” liczą się w sumach razy tyle.
+    travelers: z.coerce.number().int('pełna liczba').min(1, 'co najmniej 1').max(50, 'najwyżej 50'),
   })
   .refine((t) => !t.endDate || t.startDate, {
     path: ['startDate'],
@@ -84,6 +93,7 @@ export function parseTripForm(form: FormData) {
     timezone: String(form.get('timezone') ?? ''),
     travelMode: String(form.get('travelMode') ?? 'transit'),
     travelBufferMin: String(form.get('travelBufferMin') ?? '10'),
+    travelers: String(form.get('travelers') ?? '2'),
   }
   const parsed = tripSchema.safeParse(raw)
   if (parsed.success) return { ok: true as const, data: parsed.data }

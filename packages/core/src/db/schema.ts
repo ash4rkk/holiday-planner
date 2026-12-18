@@ -52,6 +52,8 @@ export const trips = pgTable('trips', {
     .notNull()
     .default('transit'),
   travelBufferMin: integer('travel_buffer_min').notNull().default(10),
+  // Podróżni: kwoty „na osobę” (`/+20 EUR/os`) liczą się w sumach razy tyle (ADR 0001).
+  travelers: integer('travelers').notNull().default(2),
   // Tylko przykładowy wyjazd (`pnpm db:sample`): pogoda na pokaz zamiast Open-Meteo.
   demoWeather: jsonb('demo_weather').$type<DemoWeatherDay[]>(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

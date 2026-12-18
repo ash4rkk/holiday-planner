@@ -57,6 +57,19 @@ describe('tripContext', () => {
     expect(text).not.toContain('Usunięta')
   })
 
+  it('podróżni i każda kwota osobno, z „na osobę”', () => {
+    const doc = new Y.Doc()
+    createCard(
+      doc,
+      { type: 'sight' },
+      new Date(),
+      'Muzeum\nbilet /+20 EUR/os, audioprzewodnik /+5 EUR/os, parking /+10 EUR',
+    )
+    const text = tripContext(doc, { title: 'Rzym', currencies: ['EUR'], travelers: 3 })
+    expect(text).toContain('podróżni: 3')
+    expect(text.replace(/\u00a0/g, ' ')).toContain('kwoty: 20 € / os., 5 € / os., 10 €')
+  })
+
   it('duży wyjazd: treść kart skrócona', () => {
     const doc = new Y.Doc()
     const long = Array.from({ length: 40 }, (_, i) => `linia ${i} ${'x'.repeat(80)}`).join('\n')
@@ -69,7 +82,7 @@ describe('tripContext', () => {
   })
 })
 
-describe('tripContext: pominięte, rezerwacje i kwoty', () => {
+describe('tripContext: pominięte i rezerwacje', () => {
   const trip = {
     title: 'Rzym',
     startDate: '2027-05-04',
@@ -121,16 +134,5 @@ describe('tripContext: pominięte, rezerwacje i kwoty', () => {
     expect(text).toContain('bilety: potrzebne do 5 maja · kasa: coopculture.it')
     expect(text).toContain('bilety: niepotrzebne')
     expect(text).toContain('bilety: potrzebne (sprawdzone dawno — warto sprawdzić ponownie)')
-  })
-
-  it('kwoty karty pojedynczo, nie jako suma', () => {
-    const doc = new Y.Doc()
-    createCard(
-      doc,
-      { type: 'sight', date: '2027-05-04' },
-      new Date(),
-      'Watykan\nbilet /+20 EUR\naudioprzewodnik /+5 EUR',
-    )
-    expect(tripContext(doc, trip)).toMatch(/kwoty: 20\s€ \+ 5\s€/)
   })
 })

@@ -43,9 +43,9 @@ export async function tripSummary(trip: Trip, today: string): Promise<TripSummar
     today,
   ).catch(() => ({}) as Record<string, number>)
   const rate = (currency: string, date: string) => raw[`${currency.toUpperCase()}|${date}`]
-  const t = totals(live.filter(inPlan), rate, today, main)
+  const t = totals(live.filter(inPlan), rate, today, main, trip.travelers)
   const tripDays = trip.startDate ? dateRange(trip.startDate, trip.endDate ?? trip.startDate) : []
-  const perDay = spendingByDay(live, rate, today, tripDays)
+  const perDay = spendingByDay(live, rate, today, tripDays, trip.travelers)
   return {
     pln: t.pln,
     plnMax: t.plnMax,
