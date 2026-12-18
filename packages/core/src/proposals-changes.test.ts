@@ -153,6 +153,27 @@ describe('replace_line', () => {
       amountLine,
     ])
   })
+
+  it('ponad 8 podmian w jednej zmianie: nadmiarowe odrzucone z powodem', () => {
+    const text = Array.from({ length: 10 }, (_, i) => `linia ${i}`)
+    const { doc, id } = setup(['Notatki', ...text].join('\n'))
+    const { changes, rejected } = propose(doc, id, {
+      replace_line: text.map((old) => ({ old, new: `${old}!` })),
+    })
+    expect(changes[0]?.replaceLines).toHaveLength(8)
+    expect(rejected).toEqual([
+      {
+        index: 0,
+        field: 'replace_line',
+        reason: 'najwyżej 8 podmian linii naraz — „linia 8” pominięta',
+      },
+      {
+        index: 0,
+        field: 'replace_line',
+        reason: 'najwyżej 8 podmian linii naraz — „linia 9” pominięta',
+      },
+    ])
+  })
 })
 
 describe('end_date, end_time, destination', () => {

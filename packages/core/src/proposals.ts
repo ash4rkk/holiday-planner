@@ -102,6 +102,10 @@ export function amountSyntax(a: Amount): string {
 }
 
 const MAX_PROPOSALS = 8
+const MAX_CHANGES = 8
+const MAX_CHECKS = 8
+/** Podmian linii w jednej zmianie. */
+const MAX_LINES = 8
 
 /**
  * Pole odrzucone przy normalizacji: wraca do modelu w wyniku narzędzia (osoba tego nie widzi), żeby
@@ -110,7 +114,8 @@ const MAX_PROPOSALS = 8
  */
 export type Rejection = { index: number; field: string; reason: string }
 
-type Trip = { startDate?: string | null; endDate?: string | null }
+/** Daty wyjazdu (bez dat = każdy dzień pasuje). */
+type TripDates = { startDate?: string | null; endDate?: string | null }
 type Fail = (field: string, reason: string) => void
 
 const REASON = {
@@ -123,10 +128,10 @@ const REASON = {
   url: 'link tylko http(s)',
   endType: 'koniec tylko dla noclegu i przejazdu',
   amountInText: 'kwota tylko w polu amount — składnię /+ usunięto z tekstu',
-  tooMany: 'najwyżej 8 naraz — ta pominięta',
+  tooMany: (max: number) => `najwyżej ${max} naraz — ta pominięta`,
 }
 
-const outsideTrip = (trip: Trip) =>
+const outsideTrip = (trip: TripDates) =>
   `data poza wyjazdem (${trip.startDate} – ${trip.endDate ?? trip.startDate})`
 
 /** Model przysyła null (albo pusty tekst) za „bez zmiany” — to nie jest błąd. */
@@ -177,7 +182,7 @@ function urlOf(value: unknown, field: string, fail: Fail): string | undefined {
 function listOf(raw: unknown, max: number, rejected: Rejection[]): unknown[] {
   if (!Array.isArray(raw)) return []
   for (let index = max; index < raw.length; index++)
-    rejected.push({ index, field: '', reason: REASON.tooMany })
+    rejected.push({ index, field: '', reason: REASON.tooMany(max) })
   return raw.slice(0, max)
 }
 
@@ -188,7 +193,7 @@ function listOf(raw: unknown, max: number, rejected: Rejection[]): unknown[] {
  */
 export function normalizeProposals(
   input: unknown,
-  trip: Trip = {},
+  trip: TripDates = {},
 ): { cards: CardProposal[]; rejected: Rejection[] } {
   const rejected: Rejection[] = []
   const list = listOf((input as { cards?: unknown } | null)?.cards, MAX_PROPOSALS, rejected)
@@ -289,7 +294,7 @@ export function rejectionsNote(noun: string, rejected: Rejection[]): string {
   ].join('\n')
 }
 
-function inTrip(date: string, trip: { startDate?: string | null; endDate?: string | null }) {
+function inTrip(date: string, trip: TripDates) {
   if (!trip.startDate) return true
   return date >= trip.startDate && date <= (trip.endDate ?? trip.startDate)
 }
@@ -483,7 +488,6 @@ export type CardChange = {
   before?: ChangeBefore
 }
 
-const MAX_CHANGES = 8
 const STATUS_INPUT: Record<string, CardStatus | null> = {
   missing: 'missing',
   booked: 'booked',
@@ -497,7 +501,7 @@ const STATUS_INPUT: Record<string, CardStatus | null> = {
 export function normalizeChanges(
   input: unknown,
   cards: CardSnapshot[],
-  trip: Trip = {},
+  trip: TripDates = {},
   /** `lines` — pełna treść karty (`cardLines`), do dopasowania linii przy `replace_line`. */
   { now = new Date(), lines = () => [] }: { now?: Date; lines?: (id: string) => string[] } = {},
 ): { changes: CardChange[]; rejected: Rejection[] } {
@@ -663,10 +667,14 @@ function replaceLinesOf(
 ): { old: string; new: string }[] {
   if (!Array.isArray(value)) return []
   const field = 'replace_line'
-  return value.slice(0, MAX_CHANGES).flatMap((item) => {
+  return value.flatMap((item, at) => {
     const o = (item ?? {}) as Record<string, unknown>
     const old = typeof o.old === 'string' ? o.old.trim() : ''
     const next = typeof o.new === 'string' ? o.new.trim().slice(0, 1000) : ''
+    if (at >= MAX_LINES) {
+      fail(field, `najwyżej ${MAX_LINES} podmian linii naraz — „${old}” pominięta`)
+      return []
+    }
     if (!old) {
       fail(field, 'brak starej linii')
       return []
@@ -697,12 +705,11 @@ function bookingOf(
   now: Date,
   fail: Fail,
 ): Booking | undefined {
-  const any = ['needs_booking', 'tickets_url', 'booking_by', 'booking_note'].some((k) =>
+  const asked = ['needs_booking', 'tickets_url', 'booking_by', 'booking_note'].some((k) =>
     given(c[k]),
   )
-  if (!any) return undefined
-  const url = urlOf(c.tickets_url, 'tickets_url', fail)
-  if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+  if (!asked) return undefined
+  const url = checkBookingInput(c, fail)
   const required = typeof c.needs_booking === 'boolean' ? c.needs_booking : card.booking?.required
   if (required === undefined) {
     fail('needs_booking', 'rezerwacja wymaga needs_booking (true / false)')
@@ -716,6 +723,13 @@ function bookingOf(
     ...(url && { url }),
     checkedAt: now.toISOString(),
   }
+}
+
+/** Link do kasy i termin z wejścia rezerwacji: zły format = powód odrzucenia. Zwraca dobry link. */
+function checkBookingInput(c: Record<string, unknown>, fail: Fail): string | undefined {
+  const url = urlOf(c.tickets_url, 'tickets_url', fail)
+  if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+  return url
 }
 
 /**
@@ -743,8 +757,6 @@ export function lineWithAmount(lines: string[], old: Amount, next: Amount) {
   )
   return hits.length === 1 ? hits[0] : undefined
 }
-
-const MAX_CHECKS = 8
 
 /** Wpis godzin, którego nie da się odczytać (pusty i „zamknięte” to poprawne odpowiedzi). */
 function unreadableHours(text: unknown): boolean {
@@ -782,8 +794,7 @@ export function normalizePlaceChecks(
       exceptions.some((e) => unreadableHours((e as { hours?: unknown } | null)?.hours))
     )
       fail('week', 'godziny nieczytelne — przedziały HH:MM-HH:MM albo „24h”')
-    if (given(c.tickets_url) && !safeUrl(c.tickets_url)) fail('tickets_url', REASON.url)
-    if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+    checkBookingInput(c, fail)
     const opening = parseOpening(c, now)
     const booking = parseBooking(c, now)
     if (!opening && !booking) {
