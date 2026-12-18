@@ -40,6 +40,7 @@ import { useDismiss } from '@/lib/use-dismiss'
 import { useHideWhenInactive } from '@/lib/use-hide-when-inactive'
 import { useWide } from '@/lib/use-wide'
 import { useCards, useTrip } from '@/lib/yjs/trip-doc'
+import { ChangePreviewSheet, Clamp } from './change-preview'
 import { LocalClaudeToggle, sourceLabel, useLocalClaude } from './local-claude'
 import { AiMarkdown } from './markdown'
 
@@ -480,6 +481,8 @@ function ChangeProposals({
   const { doc } = useTrip()
   const cards = useCards()
   const [failed, setFailed] = useState<number[]>([])
+  /** Zmiana otwarta w szybkim podglądzie. */
+  const [preview, setPreview] = useState<number | null>(null)
   /**
    * Zastosowanie zmian z potwierdzeniem: po zapisie czytamy karty z dokumentu i decyzję zapisujemy
    * tylko wtedy, gdy zmiana naprawdę w nich jest. Inaczej czat pisał „zastosowano” także wtedy, gdy
@@ -527,6 +530,15 @@ function ChangeProposals({
         Boolean(card) && !changeApplied(change, card as CardSnapshot, cardLines(doc, change.cardId))
       )
     })
+  const previewed = (() => {
+    const change = preview === null ? undefined : changes[preview]
+    const card = change && cards.find((c) => c.id === change.cardId && !c.deletedAt)
+    if (preview === null || !change || !card) return undefined
+    const state =
+      decisions[`c${preview}`] ??
+      (changeApplied(change, card, cardLines(doc, card.id)) ? ('applied' as const) : undefined)
+    return { i: preview, change, card, state }
+  })()
   return (
     <div className="mt-2 flex flex-col gap-1">
       {changes.map((change, i) => {
@@ -547,26 +559,29 @@ function ChangeProposals({
               <span className="text-2xs text-blue">zmiana</span>
               <button
                 type="button"
-                onClick={() => onOpenCard(card.id)}
+                onClick={() => setPreview(i)}
                 className="min-w-0 flex-1 truncate text-left font-bold hover:text-accent"
               >
                 {card.title || 'bez tytułu'}
               </button>
             </p>
-            {change.reason && <p className="text-xs text-subtle">{change.reason}</p>}
-            <ul className="mt-1 flex flex-col gap-0.5 text-xs">
-              {changeRows(change, card).map(([label, before, after], row) => (
-                // Etykiety się powtarzają (kilka linii, „dzień” i „do pomysłów”).
-                <li key={row} className="flex gap-2">
-                  <span className="w-14 shrink-0 text-subtle">{label}</span>
-                  <span className="min-w-0 flex-1 break-words">
-                    {before && <span className="text-subtle line-through">{before}</span>}
-                    {before && ' → '}
-                    <span className="text-text">{after}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
+            {/* Dotknięcie zmiany otwiera podgląd karty; przyciski i „…więcej” działają po swojemu. */}
+            <div onClick={() => setPreview(i)} className="cursor-pointer">
+              {change.reason && <p className="text-xs text-subtle">{change.reason}</p>}
+              <ul className="mt-1 flex flex-col gap-0.5 text-xs">
+                {changeRows(change, card).map(([label, before, after], row) => (
+                  // Etykiety się powtarzają (kilka linii, „dzień” i „do pomysłów”).
+                  <li key={row} className="flex gap-2">
+                    <span className="w-14 shrink-0 text-subtle">{label}</span>
+                    <Clamp className="flex-1">
+                      {before && <span className="text-subtle line-through">{before}</span>}
+                      {before && ' → '}
+                      <span className="text-text">{after}</span>
+                    </Clamp>
+                  </li>
+                ))}
+              </ul>
+            </div>
             {failed.includes(i) && (
               <p className="mt-1 text-xs text-red">● nie udało się zapisać tej zmiany w karcie</p>
             )}
@@ -604,6 +619,19 @@ function ChangeProposals({
         >
           zastosuj wszystkie · {open.length}
         </button>
+      )}
+      {previewed && (
+        <ChangePreviewSheet
+          card={previewed.card}
+          change={previewed.change}
+          lines={cardLines(doc, previewed.card.id)}
+          rows={changeRows(previewed.change, previewed.card)}
+          state={previewed.state}
+          onApply={() => apply([previewed.i])}
+          onSkip={() => decide(`c${previewed.i}`, 'skipped')}
+          onOpenCard={() => onOpenCard(previewed.card.id)}
+          onClose={() => setPreview(null)}
+        />
       )}
     </div>
   )
