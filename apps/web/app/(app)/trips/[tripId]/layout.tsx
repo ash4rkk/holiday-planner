@@ -39,6 +39,7 @@ export default async function TripLayout({ params, children }: LayoutProps<'/tri
         templates,
         travelMode,
         travelBufferMin,
+        travelers: trip.travelers,
         timezone,
         packingDays,
         demoWeather: trip.demoWeather ?? undefined,

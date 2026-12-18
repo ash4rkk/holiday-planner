@@ -187,6 +187,7 @@ export function TodayDashboard({ userName }: { userName: string }) {
               <TotalsText
                 cards={(during ? todays : live).filter(inPlan)}
                 mainCurrency={main}
+                travelers={trip.travelers}
                 className="text-sm font-bold"
               />
             ) : (

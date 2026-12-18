@@ -155,6 +155,8 @@ export type TripMeta = {
   templates: Template[]
   travelMode: TravelMode
   travelBufferMin: number
+  /** Podróżni: kwoty „na osobę” liczą się w sumach razy tyle. */
+  travelers: number
   timezone: string
   /** Ile dni przed wyjazdem „dziś” pokazuje pasek listy pakowania (ustawienie wspólne). */
   packingDays: number

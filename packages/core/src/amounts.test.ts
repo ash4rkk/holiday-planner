@@ -218,3 +218,89 @@ describe('widełki', () => {
     ).toEqual([150])
   })
 })
+
+describe('kwota na osobę (/os)', () => {
+  it.each([
+    ['bilet /+20 EUR/os', [{ value: 20, currency: 'EUR', perPerson: true }]],
+    ['bilet /+20 EUR / os.', [{ value: 20, currency: 'EUR', perPerson: true }]],
+    ['/+45/os obiad', [{ value: 45, currency: 'PLN', perPerson: true }]],
+    ['/+45 zł/os', [{ value: 45, currency: 'PLN', perPerson: true }]],
+    ['/+3000-4000 HUF/os', [{ value: 3000, currency: 'HUF', max: 4000, perPerson: true }]],
+    // „os” bez ukośnika to zwykłe słowo, nie znacznik.
+    ['/+300 os', [{ value: 300, currency: 'PLN' }]],
+    ['/+300 osoby', [{ value: 300, currency: 'PLN' }]],
+    // „/osoba” to nie znacznik — tylko „os” i „os.”.
+    ['/+20 EUR/osoba', [{ value: 20, currency: 'EUR' }]],
+    [
+      '/+20 EUR/os i parking /+10 EUR',
+      [
+        { value: 20, currency: 'EUR', perPerson: true },
+        { value: 10, currency: 'EUR' },
+      ],
+    ],
+  ])('%s', (text, expected) => expect(parseAmounts(text)).toEqual(expected))
+
+  it('znacznik znika z podglądu razem z kwotą', () => {
+    expect(withoutAmounts('bilet /+20 EUR / os. przy wejściu')).toBe('bilet przy wejściu')
+    expect(withoutAmounts('/+45/os obiad')).toBe('obiad')
+  })
+
+  it('format: „20 € / os.”', () => {
+    const plain = (s: string) => s.replace(/\u00a0/g, ' ')
+    expect(plain(formatAmount({ value: 20, currency: 'EUR', perPerson: true }))).toBe('20 € / os.')
+    expect(plain(formatAmount({ value: 3000, currency: 'HUF', max: 4000, perPerson: true }))).toBe(
+      '3000–4000 HUF / os.',
+    )
+  })
+
+  it('suma karty trzyma kwoty na osobę osobno od kwot za całość', () => {
+    expect(sumByCurrency(parseAmounts('/+20 EUR/os /+5 EUR/os /+10 EUR'))).toEqual([
+      { currency: 'EUR', value: 25, perPerson: true },
+      { currency: 'EUR', value: 10 },
+    ])
+  })
+
+  it('sumy wyjazdu mnożą kwoty na osobę przez podróżnych', () => {
+    const rate = (c: string) => (c === 'EUR' ? 4 : undefined)
+    const t = totals(
+      [
+        { amounts: parseAmounts('/+10-20 EUR/os') },
+        { amounts: parseAmounts('/+100 nocleg') },
+        { amounts: parseAmounts('/+7 UAH/os') },
+      ],
+      rate,
+      '2027-07-01',
+      'EUR',
+      3,
+    )
+    expect(t).toEqual({
+      pln: 220,
+      plnMax: 340,
+      main: { currency: 'EUR', value: 55, max: 85 },
+      unconverted: [{ currency: 'UAH', value: 21 }],
+    })
+  })
+
+  it('stare karty bez /os liczą się bez zmian niezależnie od podróżnych', () => {
+    const t = totals(
+      [{ amounts: parseAmounts('/+100 /+50') }],
+      () => undefined,
+      '2027-07-01',
+      'PLN',
+      4,
+    )
+    expect(t.pln).toBe(150)
+  })
+
+  it('wykres wydatków też mnoży przez podróżnych', () => {
+    expect(
+      spendingByDay(
+        [{ amounts: parseAmounts('/+30/os'), date: '2027-07-01' }],
+        () => undefined,
+        '2027-07-01',
+        ['2027-07-01'],
+        2,
+      ),
+    ).toEqual([60])
+  })
+})

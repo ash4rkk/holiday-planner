@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
+import { parseAmounts } from './amounts'
 import { attachFile, readAttachments } from './attachments'
 import type { CardSnapshot } from './cards'
 import {
+  amountSyntax,
   applyCardChange,
   type CardChange,
   type CardProposal,
@@ -524,5 +526,16 @@ describe('poprawki po przeglądzie AI', () => {
       '[decyzje osób przy tych propozycjach]\n2. Langosz: pominięta\nzmiana karty abc: zastosowana',
     )
     expect(decisionsNote([{ type: 'sight', title: 'Bastion' }], [], {})).toBe('')
+  })
+})
+
+describe('amountSyntax', () => {
+  it('kwota na osobę dostaje /os i wraca z parsera taka sama', () => {
+    const amount = { value: 3000, currency: 'HUF', max: 4000, perPerson: true as const }
+    expect(amountSyntax(amount)).toBe('/+3000-4000 HUF/os')
+    expect(parseAmounts(amountSyntax(amount))).toEqual([amount])
+    expect(parseAmounts(amountSyntax({ value: 45, currency: 'PLN', perPerson: true }))).toEqual([
+      { value: 45, currency: 'PLN', perPerson: true },
+    ])
   })
 })

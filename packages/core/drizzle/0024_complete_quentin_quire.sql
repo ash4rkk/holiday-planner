@@ -1,0 +1,1 @@
+ALTER TABLE "trips" ADD COLUMN "travelers" integer DEFAULT 2 NOT NULL;

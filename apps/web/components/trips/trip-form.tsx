@@ -142,6 +142,17 @@ export function TripForm({
             className={inputClass}
           />
         </Field>
+        <Field label="podróżni" error={e.travelers}>
+          <input
+            type="number"
+            name="travelers"
+            min={1}
+            max={50}
+            inputMode="numeric"
+            defaultValue={v?.travelers ?? trip?.travelers ?? 2}
+            className={inputClass}
+          />
+        </Field>
       </div>
       <button type="submit" disabled={pending} className={buttonClass('primary')}>
         {pending ? 'zapisuję…' : submitLabel}

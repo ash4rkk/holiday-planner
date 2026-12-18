@@ -357,7 +357,11 @@ export function TripList() {
                       {/* Pogoda | suma dnia: kreska tylko między tym, co jest. */}
                       <span className="flex shrink-0 items-center gap-2 empty:hidden [&>*+*]:border-sel [&>*+*]:border-l [&>*+*]:pl-2">
                         <DayWeather date={day.date} cards={cards} className="shrink-0" />
-                        <DayTotal cards={day.cards.filter(inPlan)} mainCurrency={main} />
+                        <DayTotal
+                          cards={day.cards.filter(inPlan)}
+                          mainCurrency={main}
+                          travelers={trip.travelers}
+                        />
                       </span>
                       <RainPlanB date={day.date} cards={day.cards} />
                     </div>

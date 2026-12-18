@@ -3,9 +3,10 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { Extension } from '@tiptap/react'
 
 // Podświetla kwoty `/+300`, `/+50 €` w edytorze (te same zasady co parseAmounts w @planer/core).
-// Podkreślamy też widełki `/+3000-4000 HUF` — inaczej zaznaczona byłaby połowa zapisu.
+// Podkreślamy też widełki `/+3000-4000 HUF` i znacznik „na osobę” `/os` — inaczej zaznaczona byłaby
+// część zapisu.
 const AMOUNT =
-  /\/\+\d+(?:[.,]\d{1,2})?(?!\d)(?:\s?[-–—]\s?\d+(?:[.,]\d{1,2})?(?!\d))?(?:\s?(?:zł|zl|ft|€|\$|£|[a-z]{3})(?![a-ząćęłńóśźż]))?/gi
+  /\/\+\d+(?:[.,]\d{1,2})?(?!\d)(?:\s?[-–—]\s?\d+(?:[.,]\d{1,2})?(?!\d))?(?:\s?(?:zł|zl|ft|€|\$|£|[a-z]{3})(?![a-ząćęłńóśźż]))?(?:\s?\/\s?os\.?(?![a-ząćęłńóśźż]))?/gi
 
 export const AmountHighlight = Extension.create({
   name: 'amountHighlight',

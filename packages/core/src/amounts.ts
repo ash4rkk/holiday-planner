@@ -9,7 +9,16 @@ import type { CardSnapshot } from './cards'
  * często tylko z grubsza. `value` zostaje dolną granicą, więc kod, który o widełkach nie wie,
  * liczy ostrożnie zamiast się wywracać.
  */
-export type Amount = { value: number; currency: string; max?: number }
+export type Amount = {
+  value: number
+  currency: string
+  max?: number
+  /**
+   * Kwota na osobę (`/+20 EUR/os`, ADR 0001): sumy wyjazdu mnożą ją przez podróżnych. Bez znacznika
+   * kwota jest za całość — stare karty liczą się bez zmian.
+   */
+  perPerson?: true
+}
 
 // „ft” to forint: Budapeszt liczy w tysiącach, a HUF i Ft są na biletach wymiennie.
 const SYMBOLS: Record<string, string> = {
@@ -28,9 +37,10 @@ const SYMBOLS: Record<string, string> = {
 const NUM = String.raw`\d{1,3}(?:[ \u00a0\u202f.]\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?`
 const END = String.raw`(?![\d]|[.,]\d)`
 // Widełki: druga liczba po dywizie albo półpauzie („/+3000-4000 HUF”, „/+3 000 – 4 000 Ft”);
-// waluta na końcu, raz dla obu granic.
+// waluta na końcu, raz dla obu granic. Na końcu opcjonalnie „/os” albo „/ os.” — kwota na osobę
+// („os” bez ukośnika to zwykłe słowo, „/osoba” też nie jest znacznikiem).
 const AMOUNT = new RegExp(
-  String.raw`\/\+(${NUM})${END}(?:\s?[-–—]\s?(${NUM})${END})?(?:\s?(zł|zl|ft|€|\$|£|[a-z]{3})(?![a-ząćęłńóśźż]))?`,
+  String.raw`\/\+(${NUM})${END}(?:\s?[-–—]\s?(${NUM})${END})?(?:\s?(zł|zl|ft|€|\$|£|[a-z]{3})(?![a-ząćęłńóśźż]))?(?:\s?\/\s?(os)\.?(?![a-ząćęłńóśźż]))?`,
   'gi',
 )
 
@@ -76,16 +86,16 @@ export function parseAmounts(text: string): Amount[] {
     const first = amountValue(m[1] as string)
     if (!Number.isFinite(first) || first <= 0) continue
     const currency = currencyOf(m[3]) ?? 'PLN'
+    // Znacznik po zwykłym słowie („/+120 dla/os”) nie dotyczy kwoty.
+    const perPerson = Boolean(m[4]) && (!m[3] || Boolean(currencyOf(m[3])))
     const second = m[2] ? amountValue(m[2]) : undefined
     // Odwrócone widełki („/+4000-3000”) czytamy od mniejszej; równe granice to zwykła kwota.
-    if (second === undefined || !Number.isFinite(second) || second <= 0 || second === first) {
-      out.push({ value: first, currency })
-      continue
-    }
+    const range = second !== undefined && Number.isFinite(second) && second > 0 && second !== first
     out.push({
-      value: Math.min(first, second),
+      value: range ? Math.min(first, second) : first,
       currency,
-      max: Math.max(first, second),
+      ...(range && { max: Math.max(first, second) }),
+      ...(perPerson && { perPerson: true as const }),
     })
   }
   return out
@@ -97,7 +107,7 @@ export function withoutAmounts(text: string): string {
     .replace(AMOUNT, (whole, _lo: string, _hi: string | undefined, raw?: string) =>
       // Słowo, które nie jest walutą, zostaje w tekście („/+120 dla dwojga” → „dla dwojga”).
       // Waluta jest na końcu dopasowania, więc tyle znaków z końca to właśnie to słowo.
-      raw && !currencyOf(raw) ? whole.slice(whole.length - raw.length) : '',
+      raw && !currencyOf(raw) ? whole.slice(whole.lastIndexOf(raw)) : '',
     )
     .replace(/\s{2,}/g, ' ')
     .trim()
@@ -109,21 +119,37 @@ export const highOf = (a: Amount) => a.max ?? a.value
 /** Środek widełek — tam, gdzie musi być jedna liczba (wykres wydatków, push). */
 export const midOf = (a: Amount) => (a.max === undefined ? a.value : round2((a.value + a.max) / 2))
 
-/** Suma per waluta, w kolejności pierwszego wystąpienia; widełki sumują się granica do granicy. */
+/**
+ * Suma per waluta, w kolejności pierwszego wystąpienia; widełki sumują się granica do granicy.
+ * Kwoty na osobę sumują się osobno od kwot za całość („25 € / os. + 10 €”).
+ */
 export function sumByCurrency(amounts: Amount[]): Amount[] {
-  const sums = new Map<string, { low: number; high: number }>()
+  const sums = new Map<
+    string,
+    { currency: string; perPerson: boolean; low: number; high: number }
+  >()
   for (const a of amounts) {
-    const at = sums.get(a.currency) ?? { low: 0, high: 0 }
-    sums.set(a.currency, {
-      low: round2(at.low + lowOf(a)),
-      high: round2(at.high + highOf(a)),
-    })
+    const key = `${a.currency}${a.perPerson ? '/os' : ''}`
+    const at = sums.get(key) ?? { currency: a.currency, perPerson: !!a.perPerson, low: 0, high: 0 }
+    sums.set(key, { ...at, low: round2(at.low + lowOf(a)), high: round2(at.high + highOf(a)) })
   }
-  return [...sums].map(([currency, s]) => ({
-    currency,
+  return [...sums.values()].map((s) => ({
+    currency: s.currency,
     value: s.low,
     ...(s.high > s.low && { max: s.high }),
+    ...(s.perPerson && { perPerson: true as const }),
   }))
+}
+
+/** Kwota za wszystkich: na osobę × podróżni, za całość bez zmian. */
+export function forAll(a: Amount, travelers: number): Amount {
+  if (!a.perPerson) return a
+  const n = Math.max(1, Math.floor(travelers))
+  return {
+    value: round2(a.value * n),
+    currency: a.currency,
+    ...(a.max !== undefined && { max: round2(a.max * n) }),
+  }
 }
 
 export const round2 = (n: number) => Math.round(n * 100) / 100
@@ -144,13 +170,15 @@ export type Totals = {
 
 /**
  * Sumy kart w PLN i walucie głównej. Kurs z daty karty; karty bez daty i daty z przyszłości —
- * kurs z dzisiaj (`today`), bo NBP nie publikuje kursów naprzód.
+ * kurs z dzisiaj (`today`), bo NBP nie publikuje kursów naprzód. Kwoty na osobę liczą się razy
+ * `travelers` (podróżni wyjazdu).
  */
 export function totals(
   cards: Pick<CardSnapshot, 'amounts' | 'date' | 'deletedAt' | 'skipped'>[],
   rate: RateLookup,
   today: string,
   mainCurrency = 'PLN',
+  travelers = 1,
 ): Totals {
   let pln = 0
   let plnHigh = 0
@@ -158,7 +186,7 @@ export function totals(
   for (const card of cards) {
     if (card.deletedAt || card.skipped) continue
     const date = card.date && card.date <= today ? card.date : today
-    for (const a of card.amounts ?? []) {
+    for (const a of (card.amounts ?? []).map((x) => forAll(x, travelers))) {
       const r = a.currency === 'PLN' ? 1 : rate(a.currency, date)
       if (r === undefined) unconverted.push(a)
       else {
@@ -185,6 +213,16 @@ export function totals(
   }
 }
 
+/** Suma wyjazdu w PLN na jedną osobę (suma ÷ podróżni), z widełkami, gdy suma je ma. */
+export function perPersonOf(t: Pick<Totals, 'pln' | 'plnMax'>, travelers: number): Amount {
+  const n = Math.max(1, Math.floor(travelers))
+  return {
+    value: round2(t.pln / n),
+    currency: 'PLN',
+    ...(t.plnMax !== undefined && { max: round2(t.plnMax / n) }),
+  }
+}
+
 function withCurrency(value: number, currency: string): string {
   try {
     return new Intl.NumberFormat('pl-PL', {
@@ -205,10 +243,16 @@ const plainNumber = (value: number) =>
     maximumFractionDigits: 2,
   })
 
-/** „300 zł”, a dla widełek „3 000–4 000 HUF” (waluta raz, przy górnej granicy). */
-export function formatAmount({ value, currency, max }: Amount): string {
-  if (max === undefined || max <= value) return withCurrency(value, currency)
-  return `${plainNumber(value)}–${withCurrency(max, currency)}`
+/**
+ * „300 zł”, a dla widełek „3 000–4 000 HUF” (waluta raz, przy górnej granicy); kwota na osobę
+ * z dopiskiem „ / os.”.
+ */
+export function formatAmount({ value, currency, max, perPerson }: Amount): string {
+  const text =
+    max === undefined || max <= value
+      ? withCurrency(value, currency)
+      : `${plainNumber(value)}–${withCurrency(max, currency)}`
+  return perPerson ? `${text} / os.` : text
 }
 
 /**
@@ -220,12 +264,15 @@ export function spendingByDay(
   rate: RateLookup,
   today: string,
   days: string[],
+  travelers = 1,
 ): number[] {
   return days.map((day) => {
     const t = totals(
       cards.filter((c) => c.date === day),
       rate,
       today,
+      'PLN',
+      travelers,
     )
     return t.plnMax === undefined ? t.pln : round2((t.pln + t.plnMax) / 2)
   })

@@ -1,5 +1,12 @@
 import type * as Y from 'yjs'
-import { type Amount, formatAmount, type RateLookup, sumByCurrency, totals } from './amounts'
+import {
+  type Amount,
+  formatAmount,
+  perPersonOf,
+  type RateLookup,
+  sumByCurrency,
+  totals,
+} from './amounts'
 import { readAttachments } from './attachments'
 import { bookingTodo } from './booking'
 import {
@@ -28,6 +35,8 @@ export type ExportTrip = {
   startDate?: string | null
   endDate?: string | null
   currencies: string[]
+  /** Podróżni — kwoty na osobę liczą się razy tyle (brak = 1). */
+  travelers?: number
 }
 export type ExportCard = { card: CardSnapshot; blocks: Block[]; files: string[] }
 export type ExportSection = { key: string; heading: string; date?: string; cards: ExportCard[] }
@@ -102,14 +111,20 @@ function bookingLine(card: CardSnapshot): string | undefined {
   )
 }
 
+/**
+ * Suma kart w jednej linii. Kwoty na osobę razy `travelers`; `perPerson` dokłada „na osobę: …”
+ * (suma wyjazdu podzielona przez podróżnych — przy jednej osobie nic nie dokłada).
+ */
 export function totalsLine(
   cards: CardSnapshot[],
   rate: RateLookup,
   today: string,
   main: string,
+  { travelers = 1, perPerson = false }: { travelers?: number; perPerson?: boolean } = {},
 ): string | undefined {
   if (!cards.some((c) => c.amounts?.length)) return undefined
-  const t = totals(cards, rate, today, main)
+  const t = totals(cards, rate, today, main, travelers)
+  const each = perPerson && travelers > 1 ? perPersonOf(t, travelers) : undefined
   return [
     formatAmount({
       value: t.pln,
@@ -117,6 +132,7 @@ export function totalsLine(
       ...(t.plnMax !== undefined && { max: t.plnMax }),
     }),
     t.main && `≈ ${formatAmount(t.main)}`,
+    each && `na osobę: ${formatAmount(each)}`,
     ...t.unconverted.map((a: Amount) => `+ ${formatAmount(a)} (bez kursu)`),
   ]
     .filter(Boolean)
@@ -127,7 +143,11 @@ export function totalsLine(
 
 export function exportMarkdown(m: ExportModel, rate: RateLookup, today: string): string {
   const main = m.trip.currencies[0] ?? 'PLN'
-  const total = totalsLine(m.cards.filter(inPlan), rate, today, main)
+  const travelers = m.trip.travelers ?? 1
+  const total = totalsLine(m.cards.filter(inPlan), rate, today, main, {
+    travelers,
+    perPerson: true,
+  })
   const out = [
     `# ${m.trip.title}`,
     `*${formatDateSpan(m.trip.startDate, m.trip.endDate)}${total ? ` · wydatki: ${total}` : ''}*`,
@@ -138,6 +158,7 @@ export function exportMarkdown(m: ExportModel, rate: RateLookup, today: string):
       rate,
       today,
       main,
+      { travelers },
     )
     out.push(`## ${s.heading}${dayTotal ? ` · ${dayTotal}` : ''}`)
     if (!s.cards.length) out.push('*(nic nie zaplanowano)*')
@@ -191,7 +212,11 @@ export function exportHtml(
 ): string {
   const e = htmlEscape
   const main = m.trip.currencies[0] ?? 'PLN'
-  const total = totalsLine(m.cards.filter(inPlan), rate, today, main)
+  const travelers = m.trip.travelers ?? 1
+  const total = totalsLine(m.cards.filter(inPlan), rate, today, main, {
+    travelers,
+    perPerson: true,
+  })
   const sections = m.sections
     .map((s) => {
       const dayTotal = totalsLine(
@@ -199,6 +224,7 @@ export function exportHtml(
         rate,
         today,
         main,
+        { travelers },
       )
       const cards = s.cards.length
         ? s.cards

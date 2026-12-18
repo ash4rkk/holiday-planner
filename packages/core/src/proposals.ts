@@ -78,11 +78,11 @@ function amountOf(value: number, upper: number, currency: string): Amount {
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
-/** Kwota jako składnia karty: `/+3000-4000 HUF` (złotówki bez kodu waluty). */
+/** Kwota jako składnia karty: `/+3000-4000 HUF`, `/+20 EUR/os` (złotówki bez kodu waluty). */
 export function amountSyntax(a: Amount): string {
   const num = (n: number) => String(n).replace('.', ',')
   const range = a.max !== undefined && a.max > a.value ? `-${num(a.max)}` : ''
-  return `/+${num(a.value)}${range}${a.currency === 'PLN' ? '' : ` ${a.currency}`}`
+  return `/+${num(a.value)}${range}${a.currency === 'PLN' ? '' : ` ${a.currency}`}${a.perPerson ? '/os' : ''}`
 }
 
 const MAX_PROPOSALS = 8
