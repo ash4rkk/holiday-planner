@@ -81,7 +81,22 @@ function currencyOf(raw: string | undefined): string | undefined {
 }
 
 export function parseAmounts(text: string): Amount[] {
-  const out: Amount[] = []
+  return amountSpans(text).map((s) => s.amount)
+}
+
+/** Ta sama kwota: wartość, widełki, waluta i „na osobę” (kwota na osobę ≠ za całość). */
+export const sameAmount = (a: Amount, b: Amount) =>
+  a.value === b.value &&
+  a.currency === b.currency &&
+  a.max === b.max &&
+  Boolean(a.perPerson) === Boolean(b.perPerson)
+
+/**
+ * Kwoty z miejscem w tekście (`start`–`end`), żeby dało się podmienić dokładnie jedną. Słowo, które
+ * nie jest walutą („/+120 dla dwojga”), nie należy do kwoty.
+ */
+export function amountSpans(text: string): { amount: Amount; start: number; end: number }[] {
+  const out: { amount: Amount; start: number; end: number }[] = []
   for (const m of text.matchAll(AMOUNT)) {
     const first = amountValue(m[1] as string)
     if (!Number.isFinite(first) || first <= 0) continue
@@ -91,11 +106,19 @@ export function parseAmounts(text: string): Amount[] {
     const second = m[2] ? amountValue(m[2]) : undefined
     // Odwrócone widełki („/+4000-3000”) czytamy od mniejszej; równe granice to zwykła kwota.
     const range = second !== undefined && Number.isFinite(second) && second > 0 && second !== first
+    const whole = m[0]
+    const start = m.index
+    const word = m[3] && !currencyOf(m[3]) ? whole.lastIndexOf(m[3]) : -1
+    const end = start + (word >= 0 ? whole.slice(0, word).trimEnd().length : whole.length)
     out.push({
-      value: range ? Math.min(first, second) : first,
-      currency,
-      ...(range && { max: Math.max(first, second) }),
-      ...(perPerson && { perPerson: true as const }),
+      amount: {
+        value: range ? Math.min(first, second) : first,
+        currency,
+        ...(range && { max: Math.max(first, second) }),
+        ...(perPerson && { perPerson: true as const }),
+      },
+      start,
+      end,
     })
   }
   return out

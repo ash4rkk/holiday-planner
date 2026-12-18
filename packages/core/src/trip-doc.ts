@@ -175,6 +175,88 @@ export function appendCardText(doc: Y.Doc, id: string, text: string, now = new D
   return true
 }
 
+/** Bloki z tekstem w kolejności `fragmentLines` (blok = element z własnym tekstem), z ich linią. */
+function textBlocks(fragment: Y.XmlFragment): { el: Y.XmlFragment | Y.XmlElement; line: string }[] {
+  const out: { el: Y.XmlFragment | Y.XmlElement; line: string }[] = []
+  const walk = (node: Y.XmlFragment | Y.XmlElement) => {
+    let text = ''
+    let hasText = false
+    for (const child of node.toArray()) {
+      if (child instanceof Y.XmlText) {
+        hasText = true
+        text += textOf(child)
+      } else if (child instanceof Y.XmlElement) {
+        if (child.nodeName === 'hardBreak') text += ' '
+        else walk(child)
+      }
+    }
+    if (hasText && text.trim()) out.push({ el: node, line: text.trim() })
+  }
+  walk(fragment)
+  return out
+}
+
+const textOf = (t: Y.XmlText) =>
+  (t.toDelta() as { insert: unknown }[])
+    .map((op) => (typeof op.insert === 'string' ? op.insert : ''))
+    .join('')
+
+/**
+ * Podmienia jedną linię treści karty (zatwierdzona zmiana od AI). Linia musi pasować dokładnie (po
+ * przycięciu spacji) i tylko raz — inaczej `false` i nic się nie zmienia. Pusty `next` usuwa linię.
+ * Gdy blok ma jeden kawałek tekstu, zmieniamy tylko różniący się środek, więc formatowanie reszty
+ * linii zostaje.
+ */
+export function replaceCardLine(
+  doc: Y.Doc,
+  id: string,
+  old: string,
+  next: string,
+  now = new Date(),
+): boolean {
+  const card = cardMap(doc, id)
+  const content = card && contentOf(card)
+  if (!card || !(content instanceof Y.XmlFragment)) return false
+  const hits = textBlocks(content).filter((b) => b.line === old.trim())
+  const block = hits[0]?.el
+  if (hits.length !== 1 || !(block instanceof Y.XmlElement)) return false
+  const line = next.trim()
+  doc.transact(() => {
+    const parts = block.toArray()
+    const only = parts.length === 1 && parts[0] instanceof Y.XmlText ? parts[0] : undefined
+    if (!line) {
+      // Usunięcie: blok razem z pustymi już rodzicami (punkt listy, lista).
+      let el: Y.XmlElement = block
+      while (el.parent instanceof Y.XmlElement && el.parent.length === 1) el = el.parent
+      const parent = el.parent as Y.XmlFragment | Y.XmlElement
+      const at = parent.toArray().indexOf(el)
+      parent.delete(at, 1)
+    } else if (only) {
+      const raw = textOf(only)
+      const from = raw.indexOf(old.trim())
+      const was = old.trim()
+      let head = 0
+      while (head < was.length && head < line.length && was[head] === line[head]) head++
+      let tail = 0
+      while (
+        tail < was.length - head &&
+        tail < line.length - head &&
+        was[was.length - 1 - tail] === line[line.length - 1 - tail]
+      )
+        tail++
+      only.delete(from + head, was.length - head - tail)
+      only.insert(from + head, line.slice(head, line.length - tail))
+    } else {
+      block.delete(0, block.length)
+      const t = new Y.XmlText()
+      t.insert(0, line)
+      block.insert(0, [t])
+    }
+    card.set('updatedAt', now.toISOString())
+  })
+  return true
+}
+
 /** Przenosi kartę na inny dzień; nocleg zachowuje długość. `undefined` = karta bez daty. */
 export function moveCardToDay(doc: Y.Doc, id: string, date: string | undefined) {
   const card = cardMap(doc, id)

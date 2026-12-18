@@ -1,5 +1,12 @@
 import type * as Y from 'yjs'
-import { type Amount, formatAmount, withoutAmounts } from './amounts'
+import {
+  type Amount,
+  amountSpans,
+  formatAmount,
+  parseAmounts,
+  sameAmount,
+  withoutAmounts,
+} from './amounts'
 import { attachmentsOf, readAttachments } from './attachments'
 import { type Booking, parseBooking } from './booking'
 import {
@@ -14,10 +21,13 @@ import { addDays, daysBetween, isIsoDate, isIsoTime } from './dates'
 import { type OpeningHours, parseOpening, parseSpans } from './opening'
 import {
   appendCardText,
+  cardLines,
   cardsOf,
   contentOf,
   fragmentLines,
+  readCard,
   readCards,
+  replaceCardLine,
   trashCard,
   updateCard,
 } from './trip-doc'
@@ -405,8 +415,10 @@ export type CardChange = {
   /** Krótko, dlaczego ta zmiana. */
   reason?: string
   date?: string
-  time?: string
-  durationMin?: number
+  /** null = usuń godzinę. */
+  time?: string | null
+  /** null = usuń czas trwania. */
+  durationMin?: number | null
   /** null = usuń status. */
   status?: CardStatus | null
   place?: string
@@ -418,12 +430,28 @@ export type CardChange = {
   amount?: Amount
   /** Zdjęcie z dnia: karta wraca do pomysłów (bez daty i godziny). */
   toIdeas?: boolean
-  /** Pominięcie: zostaje w dniu, ale przekreślona i bez sum ani dojazdów. */
+  /** Pominięcie (`true`): zostaje w dniu, ale przekreślona i bez sum; `false` przywraca. */
   skip?: boolean
   /** Godziny otwarcia sprawdzone w sieci. */
   opening?: OpeningHours
   /** Bilet albo rezerwacja: czy trzeba, gdzie i do kiedy. */
   booking?: Booking
+  /** Podmiana jednej kwoty w treści: stara wskazana wartością, walutą i „na osobę”. */
+  replaceAmount?: { old: Amount; new: Amount }
+  /** Nowy tytuł: podmienia pierwszą niepustą linię treści (kwota z tej linii zostaje). */
+  title?: string
+  /** Podmiana linii treści dopasowanej słowo w słowo; pusty `new` usuwa linię. */
+  replaceLines?: { old: string; new: string }[]
+  /** Koniec (nocleg, przejazd przez noc). */
+  endDate?: string
+  /** Transport: godzina przyjazdu. */
+  endTime?: string
+  /** Transport: cel z miastem (geokodowany w trasie czatu do `destination`). */
+  destinationName?: string
+  destination?: CardLocation
+  /** Nowy typ; z transportu na inny znika przyjazd, koniec z przyjazdu i cel. */
+  type?: CardType
+  pinned?: boolean
 }
 
 const MAX_CHANGES = 8
@@ -441,21 +469,25 @@ export function normalizeChanges(
   input: unknown,
   cards: CardSnapshot[],
   trip: Trip = {},
+  /** `lines` — pełna treść karty (`cardLines`), do dopasowania linii przy `replace_line`. */
+  { now = new Date(), lines = () => [] }: { now?: Date; lines?: (id: string) => string[] } = {},
 ): { changes: CardChange[]; rejected: Rejection[] } {
   const rejected: Rejection[] = []
   const list = listOf((input as { changes?: unknown } | null)?.changes, MAX_CHANGES, rejected)
-  const live = new Set(cards.filter((c) => !c.deletedAt).map((c) => c.id))
-  // Karta, która ma już kwotę w treści: drugiej nie dopisujemy, bo sumy liczyłyby obie.
-  const withAmount = new Set(cards.filter((c) => c.amounts?.length).map((c) => c.id))
+  const live = new Map(cards.filter((c) => !c.deletedAt).map((c) => [c.id, c]))
   const changes = list.flatMap((item, index): CardChange[] => {
     const fail: Fail = (field, reason) => rejected.push({ index, field, reason })
     const c = (item ?? {}) as Record<string, unknown>
     const cardId = typeof c.card_id === 'string' ? c.card_id.replace(/^card:/, '') : ''
-    if (!live.has(cardId)) {
+    const card = live.get(cardId)
+    if (!card) {
       fail('card_id', REASON.card)
       return []
     }
-    const duration = durationOf(c.duration_min, fail)
+    // Czas 0 (albo pusty) = usuń; usunąć można tylko to, co jest.
+    const clearDuration = c.duration_min === 0 || c.duration_min === ''
+    if (clearDuration && !card.durationMin) fail('duration_min', 'karta nie ma czasu trwania')
+    const duration = clearDuration ? undefined : durationOf(c.duration_min, fail)
     // Własne klucze: „toString” czy „constructor” dałyby funkcję z Object.prototype jako status.
     const status =
       typeof c.status === 'string' && Object.hasOwn(STATUS_INPUT, c.status)
@@ -467,30 +499,85 @@ export function normalizeChanges(
     const address = typeof c.address === 'string' ? c.address.trim().slice(0, 300) : ''
     const appendText = cleanText(c.append_text, 1000, 'append_text', fail)
     let amount: Amount | undefined
-    if (given(c.amount) && withAmount.has(cardId)) fail('amount', 'karta ma już kwotę')
+    // Karta, która ma już kwotę w treści: drugiej nie dopisujemy, bo sumy liczyłyby obie.
+    if (given(c.amount) && card.amounts?.length)
+      fail('amount', 'karta ma już kwotę — zmień ją polem replace_amount')
     else amount = amountInput(c, fail)
+    const replaceAmount = replaceAmountOf(c.replace_amount, card, fail)
+    const title = cleanText(c.title, 120, 'title', fail)
+    const replaceLines = replaceLinesOf(c.replace_line, lines(cardId), fail)
     let date: string | undefined
     if (isIsoDate(c.date)) {
-      if (inTrip(c.date, trip)) date = c.date
+      if (card.variantOf)
+        fail('date', 'wariant nie ma dnia — zmień kartę główną albo wybierz wariant w aplikacji')
+      else if (inTrip(c.date, trip)) date = c.date
       else fail('date', outsideTrip(trip))
     } else if (given(c.date)) fail('date', REASON.date)
-    const time = isIsoTime(c.time) ? c.time : undefined
-    if (!time && given(c.time)) fail('time', REASON.time)
+    const start = date ?? (c.to_ideas === true ? undefined : card.date)
+    const clearTime = c.time === ''
+    if (clearTime && !card.time) fail('time', 'karta nie ma godziny')
+    let time: string | undefined
+    if (isIsoTime(c.time)) {
+      if (start) time = c.time
+      else fail('time', 'godzina bez dnia — pomysł nie ma godziny')
+    } else if (given(c.time)) fail('time', REASON.time)
+    const type = CARD_TYPES.find((t) => t === c.type)
+    if (!type && given(c.type))
+      fail('type', `typ tylko ${CARD_TYPES.join(', ').replace(/, (\w+)$/, ' albo $1')}`)
+    const transport = (type ?? card.type) === 'transport'
+    const booking = bookingOf(c, card, now, fail)
+    let endDate: string | undefined
+    if (given(c.end_date)) {
+      if (!isIsoDate(c.end_date)) fail('end_date', REASON.date)
+      else if (!start) fail('end_date', 'koniec bez dnia — karta jest pomysłem')
+      else if (c.end_date < start) fail('end_date', `koniec przed początkiem karty (${start})`)
+      else endDate = c.end_date
+    }
+    let endTime: string | undefined
+    if (given(c.end_time)) {
+      if (!isIsoTime(c.end_time)) fail('end_time', REASON.time)
+      else if (!transport) fail('end_time', 'przyjazd tylko dla transportu')
+      else if (!(time ?? (clearTime ? undefined : card.time)))
+        fail('end_time', 'przyjazd bez godziny odjazdu')
+      else endTime = c.end_time
+    }
+    let destinationName = ''
+    if (given(c.destination)) {
+      if (!transport) fail('destination', 'cel tylko dla transportu')
+      else if (typeof c.destination === 'string')
+        destinationName = c.destination.trim().slice(0, 200)
+    }
     const change: CardChange = {
       cardId,
       ...(typeof c.reason === 'string' &&
         c.reason.trim() && { reason: c.reason.trim().slice(0, 300) }),
       ...(date && { date }),
       ...(time && { time }),
+      ...(clearTime && card.time && { time: null }),
       ...(duration && { durationMin: duration }),
+      ...(clearDuration && card.durationMin && { durationMin: null }),
       ...(status !== undefined && { status }),
+      ...(status === undefined &&
+        booking?.required &&
+        card.status !== 'booked' && { status: 'missing' as const }),
+      ...(booking && { booking }),
       ...(place && { place }),
       ...(address && { address }),
       ...(appendText && { appendText }),
       ...(amount && { amount }),
+      ...(replaceAmount && { replaceAmount }),
+      ...(title && { title }),
+      ...(replaceLines.length && { replaceLines }),
+      ...(endDate && { endDate }),
+      ...(endTime && { endTime }),
+      ...(destinationName && { destinationName }),
       ...(c.to_ideas === true && { toIdeas: true }),
       ...(c.skip === true && { skip: true }),
+      ...(c.skip === false && card.skipped && { skip: false }),
+      ...(type && type !== card.type && { type }),
+      ...(typeof c.pinned === 'boolean' && c.pinned !== card.pinned && { pinned: c.pinned }),
     }
+    if (c.skip === false && !card.skipped) fail('skip', 'karta nie jest pominięta')
     const fields = Object.keys(change).filter((k) => k !== 'cardId' && k !== 'reason')
     if (fields.length) return [change]
     // Gdy pola odpadły z powodem, ten powód wystarczy; inaczej model nie przysłał niczego.
@@ -498,6 +585,122 @@ export function normalizeChanges(
     return []
   })
   return { changes, rejected }
+}
+
+/** Kwota z obiektu `{ value, max, currency, per_person }` (brak waluty = PLN). */
+function amountObject(value: unknown, field: string, fail: Fail): Amount | undefined {
+  const o = (value ?? {}) as Record<string, unknown>
+  const amount = amountInput(
+    { amount: o.value ?? '', amount_max: o.max, currency: o.currency },
+    (_f, reason) => fail(field, reason),
+  )
+  if (!amount && !given(o.value)) fail(field, REASON.amount)
+  return amount && (o.per_person === true ? { ...amount, perPerson: true } : amount)
+}
+
+/**
+ * Podmiana kwoty: stara musi być w karcie dokładnie raz (ta sama wartość, widełki, waluta i „na
+ * osobę”), inaczej nie wiadomo, którą zmienić.
+ */
+function replaceAmountOf(
+  value: unknown,
+  card: CardSnapshot,
+  fail: Fail,
+): CardChange['replaceAmount'] {
+  if (!given(value)) return undefined
+  const o = value as Record<string, unknown>
+  const old = amountObject(o.old, 'replace_amount', fail)
+  const next = amountObject(o.new, 'replace_amount', fail)
+  if (!old || !next) return undefined
+  const hits = (card.amounts ?? []).filter((a) => sameAmount(a, old)).length
+  if (hits === 1) return { old, new: next }
+  fail(
+    'replace_amount',
+    hits
+      ? `stara kwota jest w karcie ${hits} razy — wskaż jedną`
+      : `nie ma takiej kwoty w karcie (${formatAmount(old)})`,
+  )
+  return undefined
+}
+
+/**
+ * Podmiany linii: stara musi być w treści dokładnie raz (po przycięciu spacji). Linii z kwotą nie
+ * ruszamy tekstem — kwota zmienia się tylko przez `replace_amount`, inaczej sumy zmieniłyby się bez
+ * „było → będzie” dla kwoty.
+ */
+function replaceLinesOf(
+  value: unknown,
+  lines: string[],
+  fail: Fail,
+): { old: string; new: string }[] {
+  if (!Array.isArray(value)) return []
+  const field = 'replace_line'
+  return value.slice(0, MAX_CHANGES).flatMap((item) => {
+    const o = (item ?? {}) as Record<string, unknown>
+    const old = typeof o.old === 'string' ? o.old.trim() : ''
+    const next = typeof o.new === 'string' ? o.new.trim().slice(0, 1000) : ''
+    if (!old) {
+      fail(field, 'brak starej linii')
+      return []
+    }
+    if (parseAmounts(old).length || parseAmounts(next).length || next.includes('/+')) {
+      fail(field, 'linia z kwotą /+ — kwotę zmienia tylko replace_amount')
+      return []
+    }
+    const hits = lines.filter((l) => l.trim() === old).length
+    if (hits === 1) return [{ old, new: next }]
+    fail(
+      field,
+      hits
+        ? `linia „${old}” jest w karcie ${hits} razy — wskaż jedną`
+        : `nie ma takiej linii w karcie: „${old}”`,
+    )
+    return []
+  })
+}
+
+/**
+ * Rezerwacja ze zmiany: pola jak w `propose_place_check`, ale bez godzin otwarcia (lot, restauracja).
+ * Bez `needs_booking` da się tylko uzupełnić rezerwację, którą karta już ma (np. sam link do kasy).
+ */
+function bookingOf(
+  c: Record<string, unknown>,
+  card: CardSnapshot,
+  now: Date,
+  fail: Fail,
+): Booking | undefined {
+  const any = ['needs_booking', 'tickets_url', 'booking_by', 'booking_note'].some((k) =>
+    given(c[k]),
+  )
+  if (!any) return undefined
+  const url = urlOf(c.tickets_url, 'tickets_url', fail)
+  if (given(c.booking_by) && !isIsoDate(c.booking_by)) fail('booking_by', REASON.date)
+  const required = typeof c.needs_booking === 'boolean' ? c.needs_booking : card.booking?.required
+  if (required === undefined) {
+    fail('needs_booking', 'rezerwacja wymaga needs_booking (true / false)')
+    return undefined
+  }
+  const parsed = parseBooking({ ...c, needs_booking: required }, now) as Booking
+  const kept = typeof c.needs_booking === 'boolean' ? {} : (card.booking ?? {})
+  return {
+    ...kept,
+    ...parsed,
+    ...(url && { url }),
+    checkedAt: now.toISOString(),
+  }
+}
+
+/** Linia treści z kwotą `old` podmienioną na `next` albo undefined, gdy nie ma jej dokładnie raz. */
+function lineWithAmount(lines: string[], old: Amount, next: Amount) {
+  const hits = lines.flatMap((line) =>
+    amountSpans(line)
+      .filter((s) => sameAmount(s.amount, old))
+      .map((s) => ({
+        line,
+        next: line.slice(0, s.start) + amountSyntax(next) + line.slice(s.end),
+      })),
+  )
+  return hits.length === 1 ? hits[0] : undefined
 }
 
 const MAX_CHECKS = 8
@@ -574,18 +777,52 @@ export function applyCardChange(
   cards: CardSnapshot[] = [],
 ): boolean {
   const patch: Partial<EditableCardFields> = {}
+  const map = cardsOf(doc).get(change.cardId) as Y.Map<unknown> | undefined
   if (change.date) {
     patch.date = change.date
     // Nocleg i przejazd przez noc przenosimy w całości: koniec przesuwa się o tyle samo dni,
     // inaczej nocleg 26–28 przeniesiony na 29 kończyłby się przed początkiem.
-    const map = cardsOf(doc).get(change.cardId) as Y.Map<unknown> | undefined
     const from = map?.get('date')
     const end = map?.get('endDate')
     if (isIsoDate(from) && isIsoDate(end) && !change.toIdeas)
       patch.endDate = addDays(end, daysBetween(from, change.date))
   }
-  if (change.time) patch.time = change.time
-  if (change.durationMin) patch.durationMin = change.durationMin
+  if (change.time !== undefined) patch.time = change.time ?? undefined
+  const current = map && readCard(change.cardId, map)
+  const day = change.date ?? current?.date
+  if (current?.type === 'transport' && day) {
+    if (change.endTime) {
+      // Przyjazd przed odjazdem to następny dzień (nocny pociąg); inaczej ten sam.
+      const departure = change.time || current.time || '00:00'
+      patch.endTime = change.endTime
+      patch.endDate = change.endTime < departure ? addDays(day, 1) : undefined
+    } else if (change.time && current.time && current.endTime) {
+      // Nowy odjazd bez nowego przyjazdu: przejazd trwa tyle samo, więc przyjazd przesuwa się o
+      // tyle samo (także przez północ).
+      const offset =
+        current.date && current.endDate ? daysBetween(current.date, current.endDate) : 0
+      const arrival =
+        offset * 1440 + clockMin(current.endTime) + clockMin(change.time) - clockMin(current.time)
+      const days = Math.floor(arrival / 1440)
+      patch.endTime = clockOf(arrival - days * 1440)
+      patch.endDate = days > 0 ? addDays(day, days) : undefined
+    }
+  }
+  if (change.type) {
+    patch.type = change.type
+    // Z transportu na inny typ: przyjazd i cel nie mają już sensu, a koniec wynikał z przyjazdu.
+    if (current?.type === 'transport' && change.type !== 'transport') {
+      patch.endTime = undefined
+      patch.destination = undefined
+      if (current.endTime) patch.endDate = undefined
+    }
+  }
+  if (change.pinned !== undefined) patch.pinned = change.pinned
+  if (change.endDate) patch.endDate = change.endDate
+  const destination =
+    change.destination ?? (change.destinationName ? { name: change.destinationName } : undefined)
+  if (destination) patch.destination = destination
+  if (change.durationMin !== undefined) patch.durationMin = change.durationMin ?? undefined
   if (change.status !== undefined) patch.status = change.status ?? undefined
   if (change.location) {
     const before = cards.find((c) => c.id === change.cardId)?.location
@@ -606,7 +843,7 @@ export function applyCardChange(
     patch.endDate = undefined
     patch.endTime = undefined
   }
-  if (change.skip) patch.skipped = true
+  if (change.skip !== undefined) patch.skipped = change.skip || undefined
   if (change.opening) patch.opening = change.opening
   if (change.booking) patch.booking = change.booking
   const appended = [change.appendText, change.amount && amountSyntax(change.amount)]
@@ -615,10 +852,30 @@ export function applyCardChange(
   let ok = true
   doc.transact(() => {
     if (Object.keys(patch).length) ok = updateCard(doc, change.cardId, patch) && ok
+    if (change.replaceAmount) {
+      const { old, new: next } = change.replaceAmount
+      const hit = lineWithAmount(cardLines(doc, change.cardId), old, next)
+      ok = Boolean(hit && replaceCardLine(doc, change.cardId, hit.line, hit.next)) && ok
+    }
+    if (change.title) {
+      // Tytuł = pierwsza niepusta linia; jej kwota zostaje (zmienia się tylko polem kwoty).
+      const first = cardLines(doc, change.cardId)[0]
+      if (first === undefined) ok = appendCardText(doc, change.cardId, change.title) && ok
+      else {
+        const kept = amountSpans(first).map((s) => first.slice(s.start, s.end))
+        ok = replaceCardLine(doc, change.cardId, first, [change.title, ...kept].join(' ')) && ok
+      }
+    }
+    for (const { old, new: next } of change.replaceLines ?? [])
+      ok = replaceCardLine(doc, change.cardId, old, next) && ok
     if (appended) ok = appendCardText(doc, change.cardId, appended) && ok
   })
   return ok
 }
+
+const clockMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+const clockOf = (min: number) =>
+  `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`
 
 /**
  * Czy karta ma już wszystko ze zmiany (zastosowana albo zmieniona ręcznie). `lines` to pełna treść
@@ -629,8 +886,10 @@ export function changeApplied(change: CardChange, card: CardSnapshot, lines: str
   const text = lines.join('\n')
   return (
     (!change.date || card.date === change.date) &&
-    (!change.time || card.time === change.time) &&
-    (!change.durationMin || card.durationMin === change.durationMin) &&
+    (change.time === undefined || (card.time ?? null) === change.time) &&
+    (change.durationMin === undefined || (card.durationMin ?? null) === change.durationMin) &&
+    (!change.type || card.type === change.type) &&
+    (change.pinned === undefined || card.pinned === change.pinned) &&
     (change.status === undefined || (card.status ?? null) === change.status) &&
     (!change.location || card.location?.name === change.location.name) &&
     (!change.appendText ||
@@ -639,10 +898,20 @@ export function changeApplied(change: CardChange, card: CardSnapshot, lines: str
         .filter((l) => l.trim())
         .every((l) => text.includes(l.trim()))) &&
     (!change.amount || Boolean(card.amounts?.length)) &&
+    (!change.replaceAmount ||
+      card.amounts.some((a) => sameAmount(a, (change.replaceAmount as { new: Amount }).new))) &&
     (!change.opening || card.opening?.checkedAt === change.opening.checkedAt) &&
     (!change.booking || card.booking?.checkedAt === change.booking.checkedAt) &&
+    (!change.title || withoutAmounts(card.title) === change.title) &&
+    (change.replaceLines ?? []).every((r) =>
+      r.new ? lines.some((l) => l.trim() === r.new) : !lines.some((l) => l.trim() === r.old),
+    ) &&
+    (!change.endDate || card.endDate === change.endDate) &&
+    (!change.endTime || card.endTime === change.endTime) &&
+    (!(change.destination ?? change.destinationName) ||
+      card.destination?.name === (change.destination?.name ?? change.destinationName)) &&
     (!change.toIdeas || !card.date) &&
-    (!change.skip || Boolean(card.skipped))
+    (change.skip === undefined || Boolean(card.skipped) === change.skip)
   )
 }
 
